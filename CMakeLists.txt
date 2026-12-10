@@ -85,3 +85,41 @@ target_link_libraries(opendial-dab-cli dabengine)
 if(WIN32)
     target_link_options(opendial-dab-cli PRIVATE -static)   # one self-contained exe
 endif()
+
+# ---- OpenDial-DAB for Windows: the window (OpenDial for Windows' look), USB RTL-SDR, WASAPI ----
+if(WIN32)
+    set(EXT ${CMAKE_SOURCE_DIR}/android/app/src/main/cpp/external)
+    set(WIN ${CMAKE_SOURCE_DIR}/windows)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        add_compile_options(-msse2 -mfpmath=sse -mstackrealign)   # 32-bit: SSE, aligned stacks
+    endif()
+    add_library(usb-1.0 STATIC
+        ${EXT}/libusb/libusb/core.c ${EXT}/libusb/libusb/descriptor.c ${EXT}/libusb/libusb/hotplug.c
+        ${EXT}/libusb/libusb/io.c ${EXT}/libusb/libusb/strerror.c ${EXT}/libusb/libusb/sync.c
+        ${EXT}/libusb/libusb/os/events_windows.c ${EXT}/libusb/libusb/os/threads_windows.c
+        ${EXT}/libusb/libusb/os/windows_common.c ${EXT}/libusb/libusb/os/windows_usbdk.c
+        ${EXT}/libusb/libusb/os/windows_winusb.c)
+    target_include_directories(usb-1.0 PRIVATE ${WIN}/compat/libusb ${EXT}/libusb/libusb/os)
+    target_include_directories(usb-1.0 PUBLIC ${EXT}/libusb/libusb)
+    add_library(rtlsdr STATIC
+        ${EXT}/rtl-sdr-blog/src/librtlsdr.c ${EXT}/rtl-sdr-blog/src/tuner_e4k.c
+        ${EXT}/rtl-sdr-blog/src/tuner_fc0012.c ${EXT}/rtl-sdr-blog/src/tuner_fc0013.c
+        ${EXT}/rtl-sdr-blog/src/tuner_fc2580.c ${EXT}/rtl-sdr-blog/src/tuner_r82xx.c)
+    target_include_directories(rtlsdr PUBLIC ${EXT}/rtl-sdr-blog/include)
+    target_compile_definitions(rtlsdr PUBLIC rtlsdr_STATIC)
+    target_link_libraries(rtlsdr PUBLIC usb-1.0)
+
+    add_executable(OpenDial-DAB WIN32
+        ${WIN}/src/main.cpp ${WIN}/src/radio.cpp ${WIN}/src/audio.cpp ${WIN}/src/store.cpp
+        ${WIN}/src/util.cpp ${WIN}/src/imaging.cpp ${WIN}/compat/winlog.cpp ${WIN}/res/app.rc)
+    set_target_properties(OpenDial-DAB PROPERTIES CXX_STANDARD 17)
+    target_compile_definitions(OpenDial-DAB PRIVATE _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_include_directories(OpenDial-DAB PRIVATE ${WIN}/compat ${WIN}/src)
+    target_link_libraries(OpenDial-DAB dabengine rtlsdr ole32 oleaut32 avrt windowscodecs shlwapi uuid d2d1 dwrite comctl32)
+    target_link_options(OpenDial-DAB PRIVATE -static -municode -mwindows)
+    set(DATA_OUT ${CMAKE_BINARY_DIR}/data)
+    add_custom_command(TARGET OpenDial-DAB POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${DATA_OUT}/fonts
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/android/app/src/main/res/font/dseg7_classic_bold.ttf ${DATA_OUT}/fonts/DSEG7Classic-Bold.ttf
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/android/app/src/main/assets/licenses ${DATA_OUT}/licenses)
+endif()

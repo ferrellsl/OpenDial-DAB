@@ -4,19 +4,47 @@ DAB/DAB+ radio for RTL-SDR, the DAB sibling of [OpenDial](https://github.com/fer
 (HD Radio). It is built on [welle.io](https://github.com/AlbrechtL/welle.io)'s DAB backend,
 fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 
-> **Early days (0.2).** Two things to try:
-> - an **Android app** with OpenDial's look that receives DAB/DAB+ live from an **RTL-SDR on
+![OpenDial-DAB for Windows playing a DAB+ service](docs/screenshots/windows.png)
+
+> **Early days (0.3).** Three things to try:
+> - a **Windows app** (64- and 32-bit) with OpenDial's look, for an RTL-SDR on USB or an IQ
+>   recording;
+> - an **Android app** with the same look that receives DAB/DAB+ live from an **RTL-SDR on
 >   USB** (or plays an IQ recording): Band III scan, services, favorites, DAB+ and DAB audio,
 >   DLS text, MOT slideshow and signal details;
 > - a **command-line decoder** (Windows 64- and 32-bit, Linux) that plays a service from an
 >   IQ recording to a WAV file, with DLS text and slideshow images.
 >
-> rtl_tcp / SpyServer input and a Windows app come next. See [docs/PLAN.md](docs/PLAN.md).
+> rtl_tcp / SpyServer input comes next. See [docs/PLAN.md](docs/PLAN.md).
 > Downloads: [Releases](https://github.com/ferrellsl/OpenDial-DAB/releases).
 >
 > It was developed in the US, where there is no DAB on the air, against a test ensemble made
 > with the ODR tools. **Reports from real broadcasts are very welcome**: open an issue with
 > the channel, what played and what did not.
+
+## Windows app
+
+From the Releases page download `OpenDial-DAB-Windows-0.3.zip` (64-bit) or
+`OpenDial-DAB-Windows-0.3-x86.zip` (32-bit), unzip it anywhere and run `OpenDial-DAB.exe`
+(Windows 10 or 11; keep the `data` folder next to it). The window works like the Android app:
+
+- **❮ ❯** (or the arrow keys, or the mouse wheel on the display) step through the channels the
+  scan found; click the display to pick any Band III channel.
+- The button under the display names the service playing: click it for all the services in
+  the ensemble. **☆** (or F) makes the service a favorite tile; right-click a tile to move or
+  delete it.
+- The slideshow, programme type and DLS text show under it; **Signal details** on the right
+  (D) shows the ensemble, codec, bitrate, protection and error counts, or the log.
+- **⚙** has Scan Band III (S), the USB RTL-SDR, Open an IQ recording (O, or drop a file on the
+  window), Gain and Receiver (which dongle). ⏸ / Space pauses, F11 is full screen.
+
+The RTL-SDR needs the WinUSB driver, as for OpenDial. Install it once with
+[Zadig](https://zadig.akeo.ie): Options > List All Devices, pick "Bulk-In, Interface
+(Interface 0)" or "RTL2838UHIDIR", choose WinUSB, and click Replace Driver. Settings and
+favorites are kept in `%APPDATA%\OpenDial-DAB`, slides and the log in `%LOCALAPPDATA%\OpenDial-DAB`.
+
+As on Android, the USB path is OpenDial's proven dongle code, but with no DAB in the US the app
+has only been tested with recordings. Please report how it does on the air.
 
 ## Android app
 
@@ -79,7 +107,9 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -
 ninja -C build
 ```
 
-This gives one self-contained `build\opendial-dab-cli.exe`.
+This gives the Windows app `build\OpenDial-DAB.exe` (with its `build\data` folder: the DSEG7
+font and licenses) and the command-line decoder `build\opendial-dab-cli.exe`, both
+self-contained (no DLLs).
 
 32-bit Windows: MSYS2's `mingw-w64-i686-gcc cmake ninja mpg123` and `C:\msys64\mingw32\bin` on
 the PATH, and add `-DOPENDIAL_BUNDLED_LIBS=ON` (MSYS2 no longer has 32-bit FAAD2 or FFTW, so
@@ -104,6 +134,6 @@ ODR-PadEnc, ODR-DabMux and ODR-DabMod (see the script for setup; runs on Linux o
 
 GPL-3.0 (see COPYING). Uses welle.io (GPL-2.0-or-later), FAAD2 (GPL-2.0-or-later),
 FFTW (GPL-2.0-or-later), mpg123 (LGPL-2.1), Phil Karn's FEC library (LGPL-2.1),
-KISS FFT (BSD-3), librtlsdr (GPL-2.0-or-later) and libusb (LGPL-2.1). The Android app's
-look, icons and code come from OpenDial; its display font is DSEG7 by Keshikan (SIL OFL 1.1).
+KISS FFT (BSD-3), librtlsdr (GPL-2.0-or-later) and libusb (LGPL-2.1). The Android and Windows
+apps' look, icons and code come from OpenDial; its display font is DSEG7 by Keshikan (SIL OFL 1.1).
 Thanks to the welle.io authors and to Opendigitalradio for the ODR tools.

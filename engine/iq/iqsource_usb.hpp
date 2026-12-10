@@ -57,9 +57,26 @@ public:
             *report = "librtlsdr: open FAILED (error " + std::to_string(r) + ")";
             return nullptr;
         }
-        std::unique_ptr<UsbSource> src(new UsbSource(dev));
+        return opened(dev, report);
+    }
 
-        // Ask the dongle about itself - proves we can really talk to it.
+    // OpenDial-DAB for Windows: the dongle by its index (0 = the first RTL-SDR), as rtlsdr_open
+    // finds it through libusb (WinUSB driver, installed with Zadig).
+    static std::unique_ptr<UsbSource> openIndex(uint32_t index, std::string *report) {
+        IQ_USB_LOGI("rtlsdr_open(%u)...", index);
+        rtlsdr_dev_t *dev = nullptr;
+        int r = rtlsdr_open(&dev, index);
+        if (r < 0) {
+            IQ_USB_LOGE("rtlsdr_open failed: %d", r);
+            *report = "librtlsdr: open FAILED (error " + std::to_string(r) + ")";
+            return nullptr;
+        }
+        return opened(dev, report);
+    }
+
+    // After either open: ask the dongle about itself - proves we can really talk to it.
+    static std::unique_ptr<UsbSource> opened(rtlsdr_dev_t *dev, std::string *report) {
+        std::unique_ptr<UsbSource> src(new UsbSource(dev));
         char manufact[256] = {0};
         char product[256] = {0};
         char serial[256] = {0};
@@ -71,15 +88,16 @@ public:
         const std::string tunerText = tunerLabel(tuner, manufact, product);   // build 20: "R828S" on a V4L
         IQ_USB_LOGI("Tuner: %s, %d gain steps", tunerText.c_str(), gainCount);
 
-        // The text the app shows under "Show debug info" - word for word as before build 17
-        // (testers send screenshots of it; "Blog V3" / "R820T" in it tells the dongles apart).
+        src->product_ = std::string(manufact) + " " + product;
         src->describe_ = "librtlsdr: opened OK\n";
-        src->describe_ += std::string(manufact) + " " + product + " (serial " + serial + ")\n";
+        src->describe_ += src->product_ + " (serial " + serial + ")\n";
         src->describe_ += "Tuner: " + tunerText + "\n";
         src->describe_ += "Gain steps: " + std::to_string(gainCount);
         *report = src->describe_;
         return src;
     }
+
+    const std::string &product() const { return product_; }
 
     ~UsbSource() override {
         IQ_USB_LOGI("rtlsdr_close()");
@@ -157,7 +175,7 @@ private:
     }
 
     rtlsdr_dev_t *dev_;
-    std::string describe_;
+    std::string describe_, product_;
 };
 
 }  // namespace iq

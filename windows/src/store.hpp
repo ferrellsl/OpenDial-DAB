@@ -1,0 +1,37 @@
+// What the app keeps between runs: settings, favorites and the channels a scan found, in
+// %APPDATA%\OpenDial-DAB\settings.txt; each service's last slide in %LOCALAPPDATA%\OpenDial-DAB\slides.
+#pragma once
+#include <string>
+#include <utility>
+#include <vector>
+
+struct Preset {
+    std::string channel;      // "12B"; "" = a recording
+    unsigned sid = 0;
+    std::string label, shortLabel;
+};
+
+struct Settings {
+    std::string channel = "12B";
+    std::vector<std::pair<std::string, std::string>> found;   // channel, ensemble label (Band III order)
+    std::vector<Preset> presets;
+    int volume = 100;                 // percent
+    int gainIndex = -1;               // -1 = not set yet (about 2/3 of the steps)
+    bool agc = false;
+    int device = 0;                   // which RTL-SDR (index)
+    bool detailsOpen = true;
+    std::wstring lastFile;            // the last recording opened
+    int winX = -1, winY = -1, winW = 1280, winH = 800;
+    bool winMax = false;
+
+    void load();
+    void save() const;
+    bool isFound(const std::string &ch) const;
+    std::string foundLabel(const std::string &ch) const;
+};
+
+namespace slides {
+std::string load(const std::string &channel, unsigned sid);
+void save(const std::string &channel, unsigned sid, const std::string &bytes);
+int version();                        // goes up when one is saved
+}

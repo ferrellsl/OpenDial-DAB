@@ -1,0 +1,29 @@
+#include <windows.h>
+#include "resource.h"
+
+IDI_APP ICON "app.ico"
+1 RT_MANIFEST "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0,3,0,0
+PRODUCTVERSION 0,3,0,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "OpenDial-DAB - DAB/DAB+ radio for RTL-SDR"
+            VALUE "FileVersion", "0.3.0"
+            VALUE "ProductName", "OpenDial-DAB"
+            VALUE "ProductVersion", "0.3.0"
+            VALUE "LegalCopyright", "GPL-3.0-or-later. Built on welle.io."
+            VALUE "OriginalFilename", "OpenDial-DAB.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
