@@ -4,12 +4,12 @@ DAB/DAB+ radio for RTL-SDR, the DAB sibling of [OpenDial](https://github.com/fer
 (HD Radio). It is built on [welle.io](https://github.com/AlbrechtL/welle.io)'s DAB backend,
 fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 
-> **Early days (0.1).** Two things to try:
-> - an **Android app** that receives DAB/DAB+ live from an **RTL-SDR on USB** (or plays an IQ
->   recording): Band III channel list and scan, service list, DAB+ and DAB audio, DLS text,
->   MOT slideshow;
-> - a **command-line decoder** (Windows, Linux) that plays a service from an IQ recording
->   to a WAV file, with DLS text and slideshow images.
+> **Early days (0.2).** Two things to try:
+> - an **Android app** with OpenDial's look that receives DAB/DAB+ live from an **RTL-SDR on
+>   USB** (or plays an IQ recording): Band III scan, services, favorites, DAB+ and DAB audio,
+>   DLS text, MOT slideshow and signal details;
+> - a **command-line decoder** (Windows 64- and 32-bit, Linux) that plays a service from an
+>   IQ recording to a WAV file, with DLS text and slideshow images.
 >
 > rtl_tcp / SpyServer input and a Windows app come next. See [docs/PLAN.md](docs/PLAN.md).
 > Downloads: [Releases](https://github.com/ferrellsl/OpenDial-DAB/releases).
@@ -20,20 +20,24 @@ fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 
 ## Android app
 
-Install `OpenDial-DAB-0.1.apk` from the Releases page (Android 8 or newer, ARM phones and
-tablets). Then:
+From the Releases page install `OpenDial-DAB-0.2.apk` (64-bit ARM phones and tablets) or
+`OpenDial-DAB-0.2-32bit.apk` (32-bit ARM, e.g. many car head units). Android 8 or newer. Then:
 
-1. Plug the RTL-SDR in with a USB OTG adapter, tap **USB RTL-SDR** and allow access.
-2. Pick your channel from the list and tap **Tune**, or tap **Scan** to search all of Band III
-   (5A-13F, about a minute); found ensembles are marked in the channel list.
-3. Tap a service to play it. Its DLS text and slideshow show at the bottom.
+1. Plug the RTL-SDR in with a USB OTG adapter and allow access. The first time, the app scans
+   all of Band III (5A-13F, about a minute).
+2. **❮ ❯** step through the channels the scan found; tap the display to pick any channel.
+3. The button under the display names the service playing: tap it for all the services
+   in the ensemble. Tap **☆** to make the service a favorite (a tile at the top).
+4. The slideshow, the programme type and the DLS text show under it. Tap the signal line
+   (● DAB+ SNR ...) for the details: ensemble, bitrate, codec, protection, errors.
 
-The gain starts at about 30 dB; move the slider if the status line says "no sync", or tick
-**Auto gain**. **Open recording** plays an IQ file instead (2.048 MS/s, u8 like `rtl_sdr` makes).
+**⚙** has Scan Band III, the USB RTL-SDR, Open an IQ recording (2.048 MS/s, u8 like `rtl_sdr`
+makes; `12B` in the file name tells the app the channel) and Gain (starts at about 30 dB; or
+Auto).
 
-Known limits of 0.1: audio stops when you leave the app (no background playback yet), no
-presets, no rtl_tcp yet. The USB dongle code is OpenDial's (proven with HD Radio), but this app
-has only been tested with recordings, since there is no DAB in the US. Please report how it does.
+Known limits of 0.2: audio stops when you leave the app (no background playback yet), no
+rtl_tcp yet. The USB dongle code is OpenDial's (proven with HD Radio), but this app has only
+been tested with recordings, since there is no DAB in the US. Please report how it does.
 
 ## Command-line decoder: try it with your own DAB station
 
@@ -77,6 +81,10 @@ ninja -C build
 
 This gives one self-contained `build\opendial-dab-cli.exe`.
 
+32-bit Windows: MSYS2's `mingw-w64-i686-gcc cmake ninja mpg123` and `C:\msys64\mingw32\bin` on
+the PATH, and add `-DOPENDIAL_BUNDLED_LIBS=ON` (MSYS2 no longer has 32-bit FAAD2 or FFTW, so
+welle.io's bundled FAAD2 and KISS FFT are used).
+
 **Linux:** the same, with `cmake ninja-build libfftw3-dev libfaad-dev libmpg123-dev`
 (tested on Ubuntu 24.04).
 
@@ -96,5 +104,6 @@ ODR-PadEnc, ODR-DabMux and ODR-DabMod (see the script for setup; runs on Linux o
 
 GPL-3.0 (see COPYING). Uses welle.io (GPL-2.0-or-later), FAAD2 (GPL-2.0-or-later),
 FFTW (GPL-2.0-or-later), mpg123 (LGPL-2.1), Phil Karn's FEC library (LGPL-2.1),
-KISS FFT (BSD-3), librtlsdr (GPL-2.0-or-later) and libusb (LGPL-2.1).
+KISS FFT (BSD-3), librtlsdr (GPL-2.0-or-later) and libusb (LGPL-2.1). The Android app's
+look, icons and code come from OpenDial; its display font is DSEG7 by Keshikan (SIL OFL 1.1).
 Thanks to the welle.io authors and to Opendigitalradio for the ODR tools.

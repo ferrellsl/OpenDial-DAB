@@ -5,7 +5,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
@@ -15,136 +19,209 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.text.TextPaint
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.ImageView
-import android.widget.ListView
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.widget.SeekBar
-import android.widget.Spinner
+import android.widget.TableLayout
+import android.widget.TableRow
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
- * The first OpenDial-DAB screen: pick a source (USB RTL-SDR or an IQ recording), tune or scan
- * Band III, pick a service, and see its DLS text and slideshow. One screen, no service yet:
- * audio stops when the app is closed.
+ * The OpenDial-DAB screen, laid out like OpenDial's (see activity_main.xml):
+ * the VFD shows the Band III channel's frequency, ❮ ❯ step through the channels (only the ones
+ * a scan found, once you have scanned), the chip under it picks one of the ensemble's services,
+ * ⚙ holds the source / scan / gain menu, and below: favorites, the slideshow, the service name,
+ * its programme type, the DLS text and the signal line with its details.
+ *
+ * Audio plays only while the app is open (no background service yet).
  */
 class MainActivity : AppCompatActivity(), DabNative.Listener {
 
     private val ui = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()   // every native control call runs here
 
-    private lateinit var status: TextView
-    private lateinit var channel: Spinner
-    private lateinit var btnScan: Button
-    private lateinit var gain: SeekBar
-    private lateinit var gainText: TextView
-    private lateinit var agc: CheckBox
-    private lateinit var servicesView: ListView
-    private lateinit var nowPlaying: TextView
-    private lateinit var dls: TextView
-    private lateinit var slide: ImageView
+    // ---- views ----
+    private lateinit var root: LinearLayout
+    private lateinit var vfdPanel: View
+    private lateinit var vfdGhost: TextView
+    private lateinit var vfdFreq: TextView
+    private lateinit var vfdChannel: TextView
+    private lateinit var vfdUnit: TextView
+    private lateinit var pauseButton: ImageButton
+    private lateinit var programRow: LinearLayout
+    private lateinit var presetScroll: HorizontalScrollView
+    private lateinit var presetRow: LinearLayout
+    private lateinit var presetHint: TextView
+    private lateinit var nowImage: ImageView
+    private lateinit var stationName: TextView
+    private lateinit var presetStar: TextView
+    private lateinit var programName: TextView
+    private lateinit var statusHint: TextView
+    private lateinit var songTitle: TextView
+    private lateinit var startButton: Button
+    private lateinit var signalDot: TextView
+    private lateinit var signalLine: TextView
+    private lateinit var signalArrow: TextView
+    private lateinit var signalTable: TableLayout
+    private lateinit var debugToggle: Button
+    private lateinit var debugText: TextView
 
-    private val channels = mutableListOf<Pair<String, Int>>()   // name, Hz
-    private val found = LinkedHashMap<String, String>()          // channel -> ensemble label (scan)
-    private lateinit var channelAdapter: ArrayAdapter<String>
-
-    private data class Svc(val sid: Int, val label: String, val kind: String, val kbps: Int)
-    private var services = listOf<Svc>()
-    private lateinit var serviceAdapter: ArrayAdapter<String>
-
+    // ---- state ----
+    private val channels = mutableListOf<Pair<String, Int>>()     // name, Hz (Band III, 5A..13F)
+    private val found = LinkedHashMap<String, String>()            // channel -> ensemble label, from a scan
+    private var channel = "12B"                                    // what the VFD shows
+    private var source = Source.NONE
+    private var lastSource = Source.NONE
     private var sourceName = ""
-    private var live = false                // a dongle (tune / scan / gain make sense)
     private var usbConnection: UsbDeviceConnection? = null
     private var gainSteps = IntArray(0)
+    private var gainIndex = -1
+    private var agc = false
     @Volatile private var scanning = false
-    private var sync = false
-    private var snr = 0f
+
+    private data class Svc(val sid: Int, val label: String, val kind: String, val kbps: Int,
+                           val pty: Int, val subch: Int, val protection: String, val short: String)
+    private var services = listOf<Svc>()
     private var ensemble = ""
+    private var eid = 0
     private var playingSid = 0
+    private var pendingSid = 0          // a favorite on another channel: play once the service shows up
+    private var paused = false
     private var autoplay = false
+
+    private var sync = false
+    private var everSynced = false
+    private var snr = 0f
+    private var frameErrors = 0L
+    private var aacErrors = 0L
+    private var rsCorrected = 0L
+    private var rsUncorrected = 0L
+    private var lastErrorAt = 0L
+    private var dls = ""
+    private var slide: Bitmap? = null
+
+    private var detailsOpen = false
+    private var debugOpen = false
+    private val log = ArrayDeque<String>()
+
+    private var programPopup: PopupWindow? = null
+    private var shownProgramsKey = ""
+    private var shownPresetsKey = ""
+    private var logoVersion = 0
+
+    private enum class Source { NONE, USB, FILE }
 
     // ---- lifecycle ----
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // OpenDial's dark look: true black behind everything.
+        if (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+            theme.applyStyle(R.style.ThemeOverlay_OpenDialDAB_Black, true)
         setContentView(R.layout.activity_main)
-        // Android 15+ draws edge to edge: keep the content clear of the status and navigation bars.
-        val root = findViewById<View>(R.id.root)
-        val pad = (12 * resources.displayMetrics.density).toInt()
-        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(b.left + pad, b.top + pad, b.right + pad, b.bottom + pad)
-            WindowInsetsCompat.CONSUMED
-        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        status = findViewById(R.id.status)
-        channel = findViewById(R.id.channel)
-        btnScan = findViewById(R.id.btnScan)
-        gain = findViewById(R.id.gain)
-        gainText = findViewById(R.id.gainText)
-        agc = findViewById(R.id.agc)
-        servicesView = findViewById(R.id.services)
-        nowPlaying = findViewById(R.id.nowPlaying)
-        dls = findViewById(R.id.dls)
-        slide = findViewById(R.id.slide)
+        root = findViewById(R.id.root)
+        vfdPanel = findViewById(R.id.vfd_panel)
+        vfdGhost = findViewById(R.id.vfd_ghost)
+        vfdFreq = findViewById(R.id.vfd_freq)
+        vfdChannel = findViewById(R.id.vfd_channel)
+        vfdUnit = findViewById(R.id.vfd_unit)
+        pauseButton = findViewById(R.id.pause_button)
+        programRow = findViewById(R.id.program_row)
+        presetScroll = findViewById(R.id.preset_scroll)
+        presetRow = findViewById(R.id.preset_row)
+        presetHint = findViewById(R.id.preset_hint)
+        nowImage = findViewById(R.id.now_image)
+        stationName = findViewById(R.id.station_name)
+        presetStar = findViewById(R.id.preset_star)
+        programName = findViewById(R.id.program_name)
+        statusHint = findViewById(R.id.status_hint)
+        songTitle = findViewById(R.id.song_title)
+        startButton = findViewById(R.id.start_button)
+        signalDot = findViewById(R.id.signal_dot)
+        signalLine = findViewById(R.id.signal_line)
+        signalArrow = findViewById(R.id.signal_arrow)
+        signalTable = findViewById(R.id.signal_table)
+        debugToggle = findViewById(R.id.debug_toggle)
+        debugText = findViewById(R.id.debug_text)
 
+        keepClearOfSystemBars()
         DabNative.listener = this
 
         for (line in DabNative.channels()) {
             val p = line.split('\t')
             channels += p[0] to p[1].toInt()
         }
-        channelAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, mutableListOf())
-        channel.adapter = channelAdapter
-        refreshChannels()
-        channel.setSelection(channels.indexOfFirst { it.first == "12B" }.coerceAtLeast(0))
-
-        // Dark text on the teal highlight of the service that plays.
-        serviceAdapter = object : ArrayAdapter<String>(this, R.layout.item_service, mutableListOf()) {
-            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
-                val v = super.getView(position, convertView, parent) as TextView
-                val on = services.getOrNull(position)?.sid == playingSid && playingSid != 0
-                v.setTextColor(ContextCompat.getColor(context, if (on) R.color.bg else R.color.text))
-                return v
-            }
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        channel = prefs.getString(KEY_CHANNEL, "12B") ?: "12B"
+        prefs.getString(KEY_FOUND, "")!!.split('\n').filter { it.isNotEmpty() }.forEach {
+            val p = it.split('\t'); found[p[0]] = p.getOrElse(1) { "" }
         }
-        servicesView.adapter = serviceAdapter
-        servicesView.onItemClickListener = AdapterView.OnItemClickListener { _, _, pos, _ ->
-            services.getOrNull(pos)?.let { play(it) }
+        detailsOpen = prefs.getBoolean(KEY_DETAILS_OPEN, false)
+        debugOpen = prefs.getBoolean(KEY_DEBUG_OPEN, false)
+        agc = prefs.getBoolean(KEY_AGC, false)
+        gainIndex = prefs.getInt(KEY_GAIN, -1)
+
+        findViewById<View>(R.id.tune_down).setOnClickListener { step(up = false) }
+        findViewById<View>(R.id.tune_up).setOnClickListener { step(up = true) }
+        vfdPanel.setOnClickListener { showChannelDialog() }
+        vfdPanel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitVfd() }
+        pauseButton.setOnClickListener { togglePause() }
+        findViewById<View>(R.id.stop_button).setOnClickListener { stopRadio() }
+        findViewById<View>(R.id.settings_button).setOnClickListener { showSettingsMenu(it) }
+        startButton.setOnClickListener { startRadio() }
+        presetStar.setOnClickListener { togglePreset() }
+        findViewById<View>(R.id.signal_box).setOnClickListener {
+            detailsOpen = !detailsOpen
+            prefs.edit().putBoolean(KEY_DETAILS_OPEN, detailsOpen).apply()
+            refreshScreen()
         }
-
-        findViewById<Button>(R.id.btnUsb).setOnClickListener { connectUsb() }
-        findViewById<Button>(R.id.btnFile).setOnClickListener { pickFile.launch(arrayOf("*/*")) }
-        findViewById<Button>(R.id.btnTune).setOnClickListener { tuneSelected() }
-        btnScan.setOnClickListener { if (scanning) DabNative.stopScan() else scan() }
-
-        gain.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) applyGain() }
-            override fun onStartTrackingTouch(sb: SeekBar) {}
-            override fun onStopTrackingTouch(sb: SeekBar) {}
-        })
-        agc.setOnCheckedChangeListener { _, _ -> applyGain() }
+        debugToggle.setOnClickListener {
+            debugOpen = !debugOpen
+            prefs.edit().putBoolean(KEY_DEBUG_OPEN, debugOpen).apply()
+            refreshScreen()
+        }
 
         ContextCompat.registerReceiver(this, usbPermission, IntentFilter(ACTION_USB_PERMISSION),
             ContextCompat.RECEIVER_NOT_EXPORTED)
 
-        showSourceControls()
+        showFrequency()
+        refreshScreen()
         ui.post(poll)
-        handleIntent(intent)
+        if (!handleIntent(intent)) {
+            // Plugged in already? Start on it, like OpenDial does.
+            if (findRtlSdr() != null) connectUsb()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -154,6 +231,7 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
+        programPopup?.dismiss()
         unregisterReceiver(usbPermission)
         DabNative.listener = null
         closeSource()
@@ -161,19 +239,29 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         super.onDestroy()
     }
 
-    private fun handleIntent(intent: Intent) {
-        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) { connectUsb(); return }
-        // For testing: adb shell am start -n <pkg>/.MainActivity --es iqfile <path> --ez autoplay true
-        // (the path must be readable by the app, e.g. its private files folder).
-        intent.getStringExtra("iqfile")?.let { path ->
-            autoplay = intent.getBooleanExtra("autoplay", false)
-            val f = File(path)
-            val pfd = runCatching { ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
-            if (pfd == null) toast("Cannot open $path") else openRecording(pfd, f.name)
+    private fun keepClearOfSystemBars() {
+        val l = root.paddingLeft; val t = root.paddingTop; val r = root.paddingRight; val b = root.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(l + bars.left, t + bars.top, r + bars.right, b + bars.bottom)
+            insets
         }
     }
 
-    // ---- sources ----
+    /** True if the intent started something. */
+    private fun handleIntent(intent: Intent): Boolean {
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) { connectUsb(); return true }
+        // For testing: adb shell am start -n <pkg>/.MainActivity --es iqfile <path> --ez autoplay true
+        // (the path must be readable by the app, e.g. its private files folder).
+        val path = intent.getStringExtra("iqfile") ?: return false
+        autoplay = intent.getBooleanExtra("autoplay", false)
+        val f = File(path)
+        val pfd = runCatching { ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
+        if (pfd == null) toast("Cannot open $path") else openRecording(pfd, f.name)
+        return true
+    }
+
+    // ------------------------------------------------------------------ sources
 
     private fun closeSource() {
         DabNative.muted = true
@@ -184,15 +272,9 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         }
         usbConnection?.close()
         usbConnection = null
-        live = false
-        sync = false
-        ensemble = ""
-        services = emptyList()
-        playingSid = 0
-        serviceAdapter.clear()
-        nowPlaying.text = ""
-        dls.text = ""
-        slide.setImageDrawable(null)
+        source = Source.NONE
+        scanning = false
+        resetPlaying()
     }
 
     private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -207,15 +289,23 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         val fd = pfd.detachFd()
         val s8 = name.contains(".s8", ignoreCase = true)
         sourceName = name
+        source = Source.FILE
+        lastSource = Source.FILE
+        // A recording made on a known channel says so in its name ("12B.iq"); else the VFD shows "IQ".
+        channel = Regex("(?<![0-9A-Za-z])(5[A-D]|[6-9][A-D]|1[0-2][A-D]|13[A-F])(?![0-9A-Za-z])", RegexOption.IGNORE_CASE)
+            .find(name)?.value?.uppercase() ?: ""
+        addLog("Opened $name")
+        showFrequency()
         worker.execute {
-            DabNative.muted = false
+            DabNative.muted = paused
             val err = DabNative.openFile(fd, name, s8)
             ui.post {
-                if (err.isNotEmpty()) toast(err)
+                if (err.isNotEmpty()) { toast(err); source = Source.NONE }
                 gainSteps = IntArray(0)
-                showSourceControls()
+                refreshScreen()
             }
         }
+        refreshScreen()
     }
 
     private fun isRtlSdr(d: UsbDevice): Boolean {
@@ -230,10 +320,13 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         return false
     }
 
+    private fun findRtlSdr(): UsbDevice? =
+        (getSystemService(Context.USB_SERVICE) as UsbManager).deviceList.values.firstOrNull { isRtlSdr(it) }
+
     private fun connectUsb() {
         val um = getSystemService(Context.USB_SERVICE) as UsbManager
-        val dev = um.deviceList.values.firstOrNull { isRtlSdr(it) }
-        if (dev == null) { toast("No RTL-SDR found. Plug it in (USB OTG) and try again."); return }
+        val dev = findRtlSdr()
+        if (dev == null) { toast("No RTL-SDR found. Plug it in (USB OTG) and try again."); refreshScreen(); return }
         if (um.hasPermission(dev)) { openUsb(dev); return }
         val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val pi = PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_PERMISSION).setPackage(packageName), flags)
@@ -257,180 +350,730 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         if (conn == null) { toast("The RTL-SDR did not open"); return }
         usbConnection = conn
         sourceName = dev.productName ?: "RTL-SDR"
+        if (channel.isEmpty()) channel = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_CHANNEL, "12B") ?: "12B"
         val fd = conn.fileDescriptor
+        addLog("Opening $sourceName")
         worker.execute {
-            DabNative.muted = false
+            DabNative.muted = paused
             val err = DabNative.openUsb(fd)
             val steps = if (err.isEmpty()) DabNative.gainSteps() else IntArray(0)
             ui.post {
-                if (err.isNotEmpty()) { toast(err); usbConnection?.close(); usbConnection = null; return@post }
-                live = true
+                if (err.isNotEmpty()) {
+                    toast(err); addLog(err); usbConnection?.close(); usbConnection = null; refreshScreen(); return@post
+                }
+                source = Source.USB
+                lastSource = Source.USB
                 gainSteps = steps
-                gain.max = (steps.size - 1).coerceAtLeast(0)
                 // Start around 2/3 of the range: about 30 dB on an R820T, a sane start for Band III.
-                gain.progress = steps.size * 2 / 3
-                agc.isChecked = false
-                showSourceControls()
+                if (gainIndex !in steps.indices) gainIndex = steps.size * 2 / 3
                 applyGain()
-                tuneSelected()
+                if (found.isEmpty()) scan() else tune(channel)
             }
         }
     }
 
-    private fun showSourceControls() {
-        val vis = if (live) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.tuneRow).visibility = vis
-        findViewById<View>(R.id.gainRow).visibility = if (live && gainSteps.isNotEmpty()) View.VISIBLE else View.GONE
-        updateStatus()
-    }
-
     private fun applyGain() {
         if (gainSteps.isEmpty()) return
-        val tenths = gainSteps[gain.progress.coerceIn(0, gainSteps.size - 1)]
-        val auto = agc.isChecked
-        gain.isEnabled = !auto
-        gainText.text = if (auto) "Gain: auto" else "Gain: %.1f dB".format(tenths / 10f)
+        val tenths = gainSteps[gainIndex.coerceIn(0, gainSteps.size - 1)]
+        val auto = agc
         worker.execute { DabNative.setGain(tenths, auto) }
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putInt(KEY_GAIN, gainIndex).putBoolean(KEY_AGC, agc).apply()
     }
 
-    // ---- tuning ----
+    private fun gainText(): String =
+        if (gainSteps.isEmpty()) "-"
+        else if (agc) "auto"
+        else String.format(Locale.US, "%.1f dB", gainSteps[gainIndex.coerceIn(0, gainSteps.size - 1)] / 10f)
 
-    private fun selectedChannel(): String = channels[channel.selectedItemPosition.coerceAtLeast(0)].first
+    // ------------------------------------------------------------------ ⏸ ⏹ / start
 
-    private fun refreshChannels() {
-        val sel = channel.selectedItemPosition
-        channelAdapter.clear()
-        channelAdapter.addAll(channels.map { (name, hz) ->
-            val f = "%s  %.3f MHz".format(name, hz / 1e6)
-            found[name]?.let { "$f  -  ${it.ifEmpty { "(ensemble)" }}" } ?: f
-        })
-        if (sel >= 0) channel.setSelection(sel)
+    private fun togglePause() {
+        if (source == Source.NONE) { startRadio(); return }
+        paused = !paused
+        DabNative.muted = paused
+        if (paused) DabNative.stopAudio()
+        refreshScreen()
     }
 
-    private fun tuneSelected() {
-        if (!live || scanning) return
-        val ch = selectedChannel()
+    private fun stopRadio() {
+        if (source == Source.NONE) return
+        addLog("Stopped")
+        closeSource()
+        refreshScreen()
+    }
+
+    private fun startRadio() {
+        paused = false
+        when {
+            findRtlSdr() != null -> connectUsb()
+            lastSource == Source.FILE -> pickFile.launch(arrayOf("*/*"))
+            else -> connectUsb()
+        }
+    }
+
+    // ------------------------------------------------------------------ tuning
+
+    /** The channels ❮ ❯ step through: the ones a scan found, or all of Band III before a scan. */
+    private fun stepChannels(): List<String> =
+        if (found.isNotEmpty()) channels.map { it.first }.filter { it in found } else channels.map { it.first }
+
+    private fun step(up: Boolean) {
+        if (source != Source.USB) { if (source == Source.NONE) toast(getString(R.string.plug_in)); return }
+        if (scanning) return
+        val list = stepChannels()
+        if (list.isEmpty()) return
+        val i = list.indexOf(channel)
+        val next = if (i < 0) list.first()
+                   else list[(i + if (up) 1 else -1 + list.size) % list.size]
+        tune(next)
+    }
+
+    private fun tune(ch: String) {
+        channel = ch
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CHANNEL, ch).apply()
+        showFrequency()
+        if (source != Source.USB || scanning) { refreshScreen(); return }
         resetPlaying()
+        addLog("Tune $ch")
         worker.execute { DabNative.tune(ch) }
+        refreshScreen()
     }
 
-    private fun resetPlaying() {
-        sync = false
-        ensemble = ""
-        services = emptyList()
-        playingSid = 0
-        serviceAdapter.clear()
-        nowPlaying.text = ""
-        dls.text = ""
-        slide.setImageDrawable(null)
-        DabNative.stopAudio()
-        updateStatus()
+    private fun showChannelDialog() {
+        if (source == Source.FILE) return
+        val names = channels.map { (name, hz) ->
+            val f = String.format(Locale.US, "%-4s %.3f MHz", name, hz / 1e6)
+            found[name]?.let { "$f   ${it.ifEmpty { "(ensemble)" }}" } ?: f
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.pick_channel)
+            .setSingleChoiceItems(names, channels.indexOfFirst { it.first == channel }) { d, which ->
+                d.dismiss()
+                tune(channels[which].first)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun scan() {
-        if (!live) return
+        if (source != Source.USB) { toast(getString(R.string.plug_in)); return }
+        if (scanning) { DabNative.stopScan(); return }
         scanning = true
         found.clear()
-        refreshChannels()
         resetPlaying()
-        btnScan.setText(R.string.stop_scan)
+        addLog("Scanning Band III")
+        refreshScreen()
         worker.execute {
             DabNative.scan(1500)
             ui.post {
                 scanning = false
-                btnScan.setText(R.string.scan)
-                refreshChannels()
+                saveFound()
+                addLog("Scan found ${found.size} ensemble(s)")
                 val first = found.keys.firstOrNull()
                 if (first != null) {
-                    channel.setSelection(channels.indexOfFirst { it.first == first })
                     toast("Found ${found.size} ensemble(s)")
-                    tuneSelected()
+                    tune(if (channel in found) channel else first)
                 } else {
                     toast("No ensembles found")
-                    updateStatus()
+                    refreshScreen()
                 }
             }
         }
     }
 
+    private fun saveFound() {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_FOUND, found.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+    }
+
+    private fun resetPlaying() {
+        sync = false
+        everSynced = false
+        ensemble = ""
+        eid = 0
+        services = emptyList()
+        playingSid = 0
+        dls = ""
+        slide = null
+        frameErrors = 0; aacErrors = 0; rsCorrected = 0; rsUncorrected = 0; lastErrorAt = 0
+        DabNative.audioMode = ""
+        DabNative.stopAudio()
+        programPopup?.dismiss()
+    }
+
+    // ------------------------------------------------------------------ VFD
+
+    private fun showFrequency() {
+        val hz = channels.firstOrNull { it.first == channel }?.second
+        if (hz == null) {
+            vfdFreq.text = "---.---"   // no channel (a recording): dashes, like an idle tuner
+            vfdChannel.text = if (source == Source.FILE) "IQ" else "--"
+        } else {
+            vfdFreq.text = String.format(Locale.US, "%.3f", hz / 1e6).padStart(7, '!')
+            vfdChannel.text = channel
+        }
+        fitVfd()
+    }
+
+    /** OpenDial's fitVfd: smaller digits (never below half) when the panel is too narrow. */
+    private fun fitVfd() {
+        val room = vfdPanel.width - vfdPanel.paddingLeft - vfdPanel.paddingRight
+        if (room <= 0) return
+        val metrics = resources.displayMetrics
+        val column = vfdUnit.parent as View
+        val columnWidth = maxOf(vfdUnit.paint.measureText(vfdUnit.text.toString()),
+                                vfdChannel.paint.measureText("13F")) +
+                          (column.layoutParams as ViewGroup.MarginLayoutParams).marginStart + 2 * metrics.density
+        val padding = vfdGhost.paddingLeft + vfdGhost.paddingRight
+        val fullSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, VFD_DIGITS_SP, metrics)
+        val wanted = TextPaint(vfdGhost.paint).apply { textSize = fullSize }.measureText(vfdGhost.text.toString())
+        val fits = room - columnWidth - padding
+        val size = if (wanted <= fits) fullSize else maxOf(fullSize / 2, fullSize * fits / wanted)
+        if (abs(vfdGhost.textSize - size) >= 0.5f) {
+            vfdGhost.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+            vfdFreq.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+        }
+    }
+
+    // ------------------------------------------------------------------ ⚙
+
+    private fun showSettingsMenu(anchor: View) {
+        val m = PopupMenu(this, anchor)
+        m.menu.add(0, 1, 0, if (scanning) getString(R.string.stop_scan) else getString(R.string.menu_scan))
+            .isEnabled = source == Source.USB
+        m.menu.add(0, 2, 1, R.string.menu_usb)
+        m.menu.add(0, 3, 2, R.string.menu_file)
+        m.menu.add(0, 4, 3, R.string.menu_gain).isEnabled = gainSteps.isNotEmpty()
+        m.menu.add(0, 5, 4, R.string.menu_about)
+        m.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> scan()
+                2 -> { paused = false; connectUsb() }
+                3 -> { paused = false; pickFile.launch(arrayOf("*/*")) }
+                4 -> showGainDialog()
+                5 -> showAbout()
+            }
+            true
+        }
+        m.show()
+    }
+
+    private fun showGainDialog() {
+        if (gainSteps.isEmpty()) return
+        val pad = dpToPx(20)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+        val label = TextView(this)
+        val bar = SeekBar(this).apply { max = gainSteps.size - 1; progress = gainIndex.coerceIn(0, gainSteps.size - 1) }
+        val auto = CheckBox(this).apply { setText(R.string.gain_auto); isChecked = agc }
+        fun show() {
+            bar.isEnabled = !auto.isChecked
+            label.text = if (auto.isChecked) getString(R.string.gain_auto)
+                         else String.format(Locale.US, "%.1f dB", gainSteps[bar.progress] / 10f)
+        }
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
+                if (fromUser) { gainIndex = p; applyGain(); show() }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar) {}
+            override fun onStopTrackingTouch(sb: SeekBar) {}
+        })
+        auto.setOnCheckedChangeListener { _, on -> agc = on; applyGain(); show() }
+        box.addView(label); box.addView(bar); box.addView(auto)
+        show()
+        AlertDialog.Builder(this).setTitle(R.string.gain_title).setView(box)
+            .setPositiveButton(android.R.string.ok, null).show()
+    }
+
+    private fun showAbout() {
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
+        AlertDialog.Builder(this)
+            .setTitle("${getString(R.string.app_name)} $version")
+            .setMessage(R.string.about_text)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    // ------------------------------------------------------------------ services (OpenDial's program chip)
+
+    private fun audioServices() = services.filter { it.kind != "data" }
+
+    private fun updateProgramButtons() {
+        val list = audioServices()
+        val current = list.firstOrNull { it.sid == playingSid }
+        val key = list.joinToString(";") { "${it.sid}=${it.label}" } + " sel=$playingSid"
+        if (key == shownProgramsKey) return
+        shownProgramsKey = key
+        programRow.removeAllViews()
+        if (list.isEmpty()) { programPopup?.dismiss(); return }
+        val chip = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonStyle)
+        chip.isAllCaps = false
+        chip.minWidth = 0
+        chip.minimumWidth = 0
+        chip.setPaddingRelative(dpToPx(16), chip.paddingTop, dpToPx(8), chip.paddingBottom)
+        chip.text = current?.label?.ifEmpty { null } ?: getString(R.string.services_chip, list.size)
+        chip.icon = ContextCompat.getDrawable(this, R.drawable.ic_chevron_right)
+        chip.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_END
+        chip.iconSize = dpToPx(26)
+        chip.iconPadding = dpToPx(4)
+        chip.contentDescription = getString(R.string.program_picker)
+        chip.setOnClickListener { showProgramPopup(chip) }
+        programRow.addView(chip, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        programPopup?.let { (it.contentView as? ViewGroup)?.let { card -> fillProgramStrip(stripOf(card)) } }
+    }
+
+    private fun stripOf(card: ViewGroup): LinearLayout =
+        ((card.getChildAt(0) as HorizontalScrollView).getChildAt(0)) as LinearLayout
+
+    /** The strip of all the ensemble's services, over the screen from the chip to the right edge. */
+    private fun showProgramPopup(chip: View) {
+        programPopup?.dismiss()
+        val rootAt = IntArray(2).also { root.getLocationInWindow(it) }
+        val chipAt = IntArray(2).also { chip.getLocationInWindow(it) }
+        val left = chipAt[0] - dpToPx(10)
+        val width = rootAt[0] + root.width - root.paddingRight - left
+
+        val strip = LinearLayout(this)
+        strip.orientation = LinearLayout.HORIZONTAL
+        strip.gravity = Gravity.CENTER_VERTICAL
+        val scroll = HorizontalScrollView(this)
+        scroll.isFillViewport = true
+        scroll.isHorizontalScrollBarEnabled = false
+        scroll.isHorizontalFadingEdgeEnabled = true
+        scroll.setFadingEdgeLength(dpToPx(32))
+        scroll.addView(strip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val card = MaterialCardView(this)
+        card.radius = dpToPx(14).toFloat()
+        card.cardElevation = dpToPx(8).toFloat()
+        card.setContentPadding(dpToPx(10), dpToPx(8), dpToPx(10), dpToPx(8))
+        card.addView(scroll)
+
+        val popup = PopupWindow(card, width, ViewGroup.LayoutParams.WRAP_CONTENT, true)
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.isOutsideTouchable = true
+        popup.elevation = dpToPx(8).toFloat()
+        popup.setTouchInterceptor { _, _ ->
+            root.removeCallbacks(closeProgramPopup)
+            root.postDelayed(closeProgramPopup, PROGRAM_POPUP_MS)
+            false
+        }
+        popup.setOnDismissListener {
+            root.removeCallbacks(closeProgramPopup)
+            if (programPopup === popup) programPopup = null
+        }
+        programPopup = popup
+        stripWidth = width - dpToPx(20)
+        fillProgramStrip(strip)
+        popup.showAtLocation(root, Gravity.TOP or Gravity.START, left, chipAt[1] - dpToPx(8))
+        root.postDelayed(closeProgramPopup, PROGRAM_POPUP_MS)
+    }
+
+    private var stripWidth = 0
+    private val closeProgramPopup = Runnable { programPopup?.dismiss() }
+
+    /** One button per service: "OpenDial Tone" over "DAB+ 64k". Same width when they fit, else they scroll. */
+    private fun fillProgramStrip(strip: LinearLayout) {
+        strip.removeAllViews()
+        val list = audioServices()
+        var selected: View? = null
+        for ((i, s) in list.withIndex()) {
+            val sel = s.sid == playingSid
+            val style = if (sel) com.google.android.material.R.attr.materialButtonStyle
+                        else com.google.android.material.R.attr.materialButtonOutlinedStyle
+            val b = MaterialButton(this, null, style)
+            b.isAllCaps = false
+            b.minWidth = dpToPx(96)
+            b.minimumWidth = dpToPx(96)
+            b.setPaddingRelative(dpToPx(14), b.paddingTop, dpToPx(14), b.paddingBottom)
+            b.minLines = 2
+            b.maxLines = 2
+            b.ellipsize = android.text.TextUtils.TruncateAt.END
+            b.text = "${s.label.ifEmpty { String.format("%04X", s.sid) }}\n${s.kind} ${s.kbps}k"
+            b.setOnClickListener { programPopup?.dismiss(); play(s) }
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            lp.marginEnd = if (i < list.size - 1) dpToPx(8) else 0
+            strip.addView(b, lp)
+            if (sel) selected = b
+        }
+        val gaps = dpToPx(8) * (strip.childCount - 1)
+        var widest = 0
+        for (i in 0 until strip.childCount) {
+            val c = strip.getChildAt(i)
+            c.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            widest = maxOf(widest, c.measuredWidth)
+        }
+        val equal = stripWidth > 0 && widest * strip.childCount + gaps <= stripWidth
+        for (i in 0 until strip.childCount) {
+            val lp = strip.getChildAt(i).layoutParams as LinearLayout.LayoutParams
+            lp.width = if (equal) 0 else ViewGroup.LayoutParams.WRAP_CONTENT
+            lp.weight = if (equal) 1f else 0f
+        }
+        val sv = strip.parent as? HorizontalScrollView
+        val b = selected
+        if (sv != null && b != null) sv.post { sv.smoothScrollTo(maxOf(0, b.left - (sv.width - b.width) / 2), 0) }
+    }
+
     private fun play(s: Svc) {
         playingSid = s.sid
-        serviceAdapter.notifyDataSetChanged()
-        nowPlaying.text = s.label
-        dls.text = ""
-        slide.setImageDrawable(null)
+        pendingSid = 0
+        dls = ""
+        slide = loadLogo(channel, s.sid)
+        frameErrors = 0; aacErrors = 0; rsCorrected = 0; rsUncorrected = 0; lastErrorAt = 0
+        DabNative.audioMode = ""
         DabNative.stopAudio()
+        addLog("Play ${s.label} (${String.format("%04X", s.sid)})")
         worker.execute {
             val ok = DabNative.play(s.sid)
             if (!ok) ui.post { toast("Cannot play ${s.label}") }
         }
+        refreshScreen()
     }
 
-    // Every 0.7 s: the service list and the status line.
+    // ------------------------------------------------------------------ favorites (OpenDial's presets)
+
+    private data class Preset(val channel: String, val sid: Int, val label: String, val short: String) {
+        fun encode() = "$channel\t$sid\t$label\t$short"
+        companion object {
+            fun decode(line: String): Preset? {
+                val p = line.split('\t')
+                if (p.size < 4) return null
+                return Preset(p[0], p[1].toIntOrNull() ?: return null, p[2], p[3])
+            }
+        }
+    }
+
+    private fun loadPresets(): MutableList<Preset> =
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PRESETS, "")!!
+            .split('\n').mapNotNull { Preset.decode(it) }.toMutableList()
+
+    private fun savePresets(list: List<Preset>) {
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PRESETS, list.joinToString("\n") { it.encode() }).apply()
+        shownPresetsKey = ""
+    }
+
+    private fun togglePreset() {
+        val s = services.firstOrNull { it.sid == playingSid } ?: return
+        val list = loadPresets()
+        val i = list.indexOfFirst { it.channel == channel && it.sid == s.sid }
+        if (i >= 0) list.removeAt(i) else list += Preset(channel, s.sid, s.label, s.short)
+        savePresets(list)
+        refreshScreen()
+    }
+
+    private fun tunePreset(p: Preset) {
+        if (p.channel == channel && source != Source.NONE) {
+            services.firstOrNull { it.sid == p.sid }?.let { play(it) } ?: run { pendingSid = p.sid }
+            return
+        }
+        if (source != Source.USB) { toast(getString(R.string.plug_in)); return }
+        tune(p.channel)
+        pendingSid = p.sid
+    }
+
+    private fun updatePresets() {
+        val presets = loadPresets()
+        val currentIndex = presets.indexOfFirst { it.channel == channel && it.sid == playingSid }
+        val isPreset = currentIndex >= 0
+        presetStar.text = if (isPreset) "★" else "☆"
+        presetStar.setTextColor(if (isPreset) color(R.color.preset_star_on) else stationName.currentTextColor)
+        presetStar.contentDescription = getString(if (isPreset) R.string.preset_remove else R.string.preset_add)
+
+        val key = presets.joinToString("|") { it.encode() } + "|$currentIndex|$logoVersion"
+        if (key == shownPresetsKey) return
+        shownPresetsKey = key
+
+        presetHint.visibility = if (presets.isEmpty()) View.VISIBLE else View.GONE
+        presetScroll.visibility = if (presets.isEmpty()) View.GONE else View.VISIBLE
+        presetRow.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+        for ((i, p) in presets.withIndex()) {
+            val tile = inflater.inflate(R.layout.item_preset, presetRow, false) as MaterialCardView
+            tile.findViewById<TextView>(R.id.preset_title).text = p.label
+            val hz = channels.firstOrNull { it.first == p.channel }?.second
+            tile.findViewById<TextView>(R.id.preset_freq).text =
+                if (hz != null) String.format(Locale.US, "%s  %.3f", p.channel, hz / 1e6) else p.channel.ifEmpty { "IQ" }
+            val logo = loadLogo(p.channel, p.sid)
+            val logoView = tile.findViewById<ImageView>(R.id.preset_logo)
+            val initials = tile.findViewById<TextView>(R.id.preset_initials)
+            logoView.setImageBitmap(logo)
+            logoView.visibility = if (logo != null) View.VISIBLE else View.GONE
+            initials.text = p.short.ifEmpty { p.label.take(8) }
+            initials.visibility = if (logo == null) View.VISIBLE else View.GONE
+            val playing = i == currentIndex
+            tile.strokeWidth = dpToPx(if (playing) 2 else 1)
+            tile.strokeColor = color(if (playing) R.color.preset_tile_current else R.color.preset_tile_edge)
+            tile.setOnClickListener { tunePreset(p) }
+            tile.setOnLongClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle(p.label)
+                    .setMessage(R.string.preset_remove_question)
+                    .setPositiveButton(R.string.preset_remove) { _, _ ->
+                        savePresets(loadPresets().filterNot { it == p }); refreshScreen()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+                true
+            }
+            presetRow.addView(tile)
+        }
+    }
+
+    /** The last slide of a service, kept as its "logo" for the favorites and while waiting for a new one. */
+    private fun logoFile(ch: String, sid: Int) = File(File(filesDir, "slides"), "${ch.ifEmpty { "IQ" }}_${sid}.img")
+
+    private fun loadLogo(ch: String, sid: Int): Bitmap? {
+        val f = logoFile(ch, sid)
+        return if (f.exists()) BitmapFactory.decodeFile(f.path) else null
+    }
+
+    private fun saveLogo(ch: String, sid: Int, data: ByteArray) {
+        runCatching {
+            val f = logoFile(ch, sid)
+            f.parentFile?.mkdirs()
+            f.writeBytes(data)
+            logoVersion++
+        }
+    }
+
+    // ------------------------------------------------------------------ the screen
+
+    private fun refreshScreen() {
+        val running = source != Source.NONE
+        val current = services.firstOrNull { it.sid == playingSid }
+
+        vfdChannel.setTextColor(color(if (sync) R.color.vfd_on else R.color.vfd_ghost))
+        pauseButton.setImageResource(if (running && !paused) R.drawable.ic_btn_pause else R.drawable.ic_btn_play)
+        pauseButton.contentDescription = getString(if (running && !paused) R.string.pause else R.string.play)
+
+        updateProgramButtons()
+        updatePresets()
+
+        // The slideshow (or the last one we kept for this service)
+        val pic = slide
+        nowImage.setImageBitmap(pic)
+        nowImage.visibility = if (pic != null) View.VISIBLE else View.GONE
+
+        // Name, "DAB+ · Pop Music", DLS
+        stationName.text = when {
+            current != null -> current.label.ifEmpty { String.format("%04X", current.sid) }
+            ensemble.isNotEmpty() -> ensemble
+            running -> sourceName
+            else -> getString(R.string.app_name)
+        }
+        presetStar.visibility = if (current != null) View.VISIBLE else View.INVISIBLE
+        programName.text = when {
+            current != null -> listOfNotNull(current.kind, ptyName(current.pty)).joinToString(" · ")
+            ensemble.isNotEmpty() -> getString(R.string.services_count, ensemble, audioServices().size)
+            else -> ""
+        }
+        programName.visibility = if (programName.text.isEmpty()) View.GONE else View.VISIBLE
+        setTextOrHide(songTitle, if (current != null) dls else "")
+
+        val hint = when {
+            !running -> getString(R.string.plug_in)
+            scanning -> getString(R.string.scanning)
+            paused -> getString(R.string.paused)
+            !sync -> getString(R.string.no_sync)
+            current == null && audioServices().isNotEmpty() -> getString(R.string.choose_service)
+            else -> ""
+        }
+        setTextOrHide(statusHint, hint)
+        startButton.visibility = if (running) View.GONE else View.VISIBLE
+
+        updateSignal(running, current)
+
+        debugToggle.setText(if (debugOpen) R.string.hide_debug else R.string.show_debug)
+        debugText.visibility = if (debugOpen) View.VISIBLE else View.GONE
+        if (debugOpen) debugText.text = log.joinToString("\n")
+    }
+
+    private fun setTextOrHide(v: TextView, text: String) {
+        v.text = text
+        v.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun updateSignal(running: Boolean, s: Svc?) {
+        val recentErrors = SystemClock.elapsedRealtime() - lastErrorAt < 3000
+        val dot = when {
+            !running || scanning -> R.color.signal_off
+            sync && !recentErrors -> R.color.signal_good
+            sync -> R.color.signal_holding
+            everSynced -> R.color.signal_lost
+            else -> R.color.signal_off
+        }
+        signalDot.setTextColor(color(dot))
+        signalLine.text = when {
+            !running -> "Radio off"
+            scanning -> "Scanning…"
+            !sync -> if (everSynced) "Sync lost" else "Searching…"
+            else -> {
+                val kind = s?.let { "${it.kind} ${it.kbps}k" } ?: "DAB"
+                String.format(Locale.US, "%-10s SNR %.0f dB  errors %d", kind, snr, frameErrors + aacErrors + rsUncorrected)
+            }
+        }
+        signalArrow.text = if (detailsOpen) "▴" else "▾"
+        signalTable.visibility = if (detailsOpen) View.VISIBLE else View.GONE
+        if (detailsOpen) showDetails(signalDetails(running, s))
+    }
+
+    private fun signalDetails(running: Boolean, s: Svc?): List<Pair<String, String>> {
+        fun f(format: String, vararg args: Any) = String.format(Locale.US, format, *args)
+        val rows = mutableListOf<Pair<String, String>>()
+        val hz = channels.firstOrNull { it.first == channel }?.second
+        rows += "Source" to if (running) sourceName else "off"
+        rows += "Channel" to (if (hz != null) f("%s  (%.3f MHz)", channel, hz / 1e6) else "-")
+        rows += "Sync" to if (sync) "yes" else "no"
+        rows += "SNR" to if (sync) f("%.1f dB", snr) else "-"
+        rows += "Ensemble" to if (ensemble.isNotEmpty()) f("%s  (%04X)", ensemble, eid) else "-"
+        rows += "Services" to if (services.isNotEmpty()) f("%d audio, %d data", audioServices().size, services.size - audioServices().size) else "-"
+        if (s != null) {
+            rows += "Service" to f("%s  (SId %04X)", s.label, s.sid)
+            rows += "Type" to (ptyName(s.pty) ?: "none")
+            rows += "Audio" to f("%s, %d kbit/s", s.kind, s.kbps)
+            val mode = DabNative.audioMode
+            if (mode.isNotEmpty()) rows += "Decoder" to mode
+            if (DabNative.audioRate > 0) rows += "Sample rate" to f("%d Hz", DabNative.audioRate)
+            rows += "Sub-channel" to f("%d, protection %s", s.subch, s.protection.ifEmpty { "-" })
+            rows += "Frame errors" to f("%d", frameErrors)
+            if (s.kind == "DAB+") {
+                rows += "AAC errors" to f("%d", aacErrors)
+                rows += "RS errors" to f("%d fixed, %d not", rsCorrected, rsUncorrected)
+            }
+        }
+        rows += "Gain" to gainText()
+        return rows
+    }
+
+    private fun showDetails(rows: List<Pair<String, String>>) {
+        if (signalTable.childCount != rows.size) {
+            signalTable.removeAllViews()
+            for (i in rows.indices) {
+                val name = TextView(this)
+                name.textSize = 12f
+                name.alpha = 0.7f
+                name.setPadding(0, 0, dpToPx(16), dpToPx(3))
+                val value = TextView(this)
+                value.textSize = 12f
+                value.setPadding(0, 0, 0, dpToPx(3))
+                val row = TableRow(this)
+                row.addView(name)
+                row.addView(value)
+                signalTable.addView(row)
+            }
+        }
+        for ((i, pair) in rows.withIndex()) {
+            val row = signalTable.getChildAt(i) as TableRow
+            (row.getChildAt(0) as TextView).text = pair.first
+            (row.getChildAt(1) as TextView).text = pair.second
+        }
+    }
+
+    /** DAB programme types (ETSI TS 101 756, table 12: the international table, as RDS outside North America). */
+    private fun ptyName(pty: Int): String? = PTY.getOrNull(pty)?.ifEmpty { null }
+
+    // ------------------------------------------------------------------ polling
+
+    // Every 0.7 s: the service list (the FIC keeps arriving) and the screen.
     private val poll = object : Runnable {
         override fun run() {
-            if (!scanning) worker.execute {
+            if (!scanning && source != Source.NONE) worker.execute {
                 val list = DabNative.services().map {
                     val p = it.split('\t')
-                    Svc(p[0].toInt(), p[1], p[2], p[3].toInt())
+                    Svc(p[0].toInt(), p[1], p[2], p[3].toInt(), p.getOrNull(4)?.toIntOrNull() ?: 0,
+                        p.getOrNull(5)?.toIntOrNull() ?: 0, p.getOrElse(6) { "" }, p.getOrElse(7) { "" })
                 }.sortedBy { it.label.lowercase() }
-                val ens = DabNative.ensemble()
-                ui.post { showServices(list, ens) }
-            }
+                val ens = DabNative.ensemble().split('\t')
+                ui.post { showServices(list, ens[0], ens.getOrNull(1)?.toIntOrNull() ?: 0) }
+            } else refreshScreen()
             ui.postDelayed(this, 700)
         }
     }
 
-    private fun showServices(list: List<Svc>, ens: String) {
+    private fun showServices(list: List<Svc>, ens: String, id: Int) {
+        if (source == Source.NONE) return
         ensemble = ens
-        if (list != services) {
-            services = list
-            serviceAdapter.clear()
-            serviceAdapter.addAll(list.map { s ->
-                if (s.kind == "data") "${s.label}  (data)" else "${s.label}   ${s.kind} ${s.kbps} kbps"
-            })
-            val i = list.indexOfFirst { it.sid == playingSid }
-            if (i >= 0) {
-                servicesView.setItemChecked(i, true)
-                nowPlaying.text = list[i].label   // labels can come in after the service was picked
-            }
-            // Autoplay waits for the labels: the FIC names the services after it lists them.
-            if (autoplay && playingSid == 0 && list.isNotEmpty() && list.all { it.label.isNotEmpty() }) {
-                list.firstOrNull { it.kind != "data" }?.let { autoplay = false; play(it); servicesView.setItemChecked(list.indexOf(it), true) }
-            }
+        eid = id
+        services = list
+        if (ens.isNotEmpty() && source == Source.USB && channel.isNotEmpty() && found[channel] != ens) {
+            found[channel] = ens; saveFound()
         }
-        updateStatus()
+        // A favorite on this channel, waiting for its service
+        if (pendingSid != 0) list.firstOrNull { it.sid == pendingSid && it.label.isNotEmpty() }?.let { play(it) }
+        // Autoplay (test hook) waits for the labels: the FIC names the services after it lists them.
+        if (autoplay && playingSid == 0 && list.isNotEmpty() && list.all { it.label.isNotEmpty() }) {
+            (list.firstOrNull { it.kind == "DAB+" } ?: list.firstOrNull { it.kind != "data" })?.let { autoplay = false; play(it) }
+        }
+        refreshScreen()
     }
 
-    private fun updateStatus() {
-        if (sourceName.isEmpty()) { status.setText(R.string.no_source); return }
-        val b = StringBuilder(sourceName)
-        if (scanning) b.append("  |  scanning Band III...")
-        else {
-            b.append(if (sync) "  |  sync  |  SNR %.0f dB".format(snr) else "  |  no sync")
-            if (ensemble.isNotEmpty()) b.append("  |  ").append(ensemble)
+    // ------------------------------------------------------------------ engine callbacks (decoder threads)
+
+    override fun onSync(sync: Boolean) {
+        ui.post {
+            this.sync = sync
+            if (sync) everSynced = true
+            refreshScreen()
         }
-        status.text = b
     }
-
-    // ---- engine callbacks (decoder threads) ----
-
-    override fun onSync(sync: Boolean) { ui.post { this.sync = sync; updateStatus() } }
     override fun onSnr(snr: Float) { ui.post { this.snr = snr } }
     override fun onEnsemble(label: String) {}
-    override fun onDls(text: String) { ui.post { dls.text = text } }
+    override fun onDls(text: String) { ui.post { dls = text; refreshScreen() } }
     override fun onSlide(data: ByteArray) {
         val bmp = BitmapFactory.decodeByteArray(data, 0, data.size) ?: return
-        ui.post { slide.setImageBitmap(bmp) }
+        ui.post {
+            if (playingSid == 0) return@post
+            slide = bmp
+            saveLogo(channel, playingSid, data)
+            refreshScreen()
+        }
     }
     override fun onScanFound(channel: String, label: String) {
-        ui.post { found[channel] = label; refreshChannels() }
+        ui.post { found[channel] = label; addLog("Found $channel ${label}"); refreshScreen() }
     }
-    override fun onEnded() { ui.post { toast("The source stopped"); sync = false; updateStatus() } }
+    override fun onEnded() { ui.post { addLog("The source stopped"); sync = false; refreshScreen() } }
+    override fun onErrors(frame: Int, aac: Int, rsUncorrected: Boolean, rsCorrected: Int) {
+        ui.post {
+            frameErrors += frame
+            aacErrors += aac
+            this.rsCorrected += rsCorrected
+            if (rsUncorrected) this.rsUncorrected++
+            if (frame > 0 || aac > 0 || rsUncorrected) lastErrorAt = SystemClock.elapsedRealtime()
+        }
+    }
+    override fun onMessage(error: Boolean, text: String) { ui.post { addLog(if (error) "error: $text" else text) } }
 
+    private fun addLog(line: String) {
+        val t = String.format(Locale.US, "%tT", System.currentTimeMillis())
+        log.addLast("$t  $line")
+        while (log.size > 200) log.removeFirst()
+        if (debugOpen) debugText.text = log.joinToString("\n")
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private fun color(id: Int): Int = ContextCompat.getColor(this, id)
+    private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).roundToInt()
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     companion object {
         const val ACTION_USB_PERMISSION = "io.github.ferrellsl.opendialdab.USB_PERMISSION"
+        private const val PREFS = "ui"
+        private const val KEY_CHANNEL = "channel"
+        private const val KEY_FOUND = "found"
+        private const val KEY_PRESETS = "presets"
+        private const val KEY_DETAILS_OPEN = "details_open"
+        private const val KEY_DEBUG_OPEN = "debug_open"
+        private const val KEY_GAIN = "gain_index"
+        private const val KEY_AGC = "agc"
+        private const val VFD_DIGITS_SP = 40f
+        private const val PROGRAM_POPUP_MS = 6000L
+        private val PTY = arrayOf(
+            "", "News", "Current Affairs", "Information", "Sport", "Education", "Drama", "Culture",
+            "Science", "Varied", "Pop Music", "Rock Music", "Easy Listening", "Light Classical",
+            "Serious Classical", "Other Music", "Weather", "Finance", "Children's Programs",
+            "Social Affairs", "Religion", "Phone In", "Travel", "Leisure", "Jazz Music",
+            "Country Music", "National Music", "Oldies Music", "Folk Music", "Documentary")
     }
 }

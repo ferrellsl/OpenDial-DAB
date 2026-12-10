@@ -32,78 +32,8 @@ target_compile_definitions(rtlsdr PUBLIC rtlsdr_STATIC)
 target_link_libraries(rtlsdr PUBLIC usb-1.0)
 
 # ---- welle.io: bundled mpg123 and FAAD2, KISS FFT ----
-add_library(welle_mpg123 STATIC
-    ${W}/src/libs/mpg123/compat.c
-    ${W}/src/libs/mpg123/compat_str.c
-    ${W}/src/libs/mpg123/parse.c
-    ${W}/src/libs/mpg123/frame.c
-    ${W}/src/libs/mpg123/format.c
-    ${W}/src/libs/mpg123/dct64.c
-    ${W}/src/libs/mpg123/equalizer.c
-    ${W}/src/libs/mpg123/id3.c
-    ${W}/src/libs/mpg123/icy.c
-    ${W}/src/libs/mpg123/icy2utf8.c
-    ${W}/src/libs/mpg123/optimize.c
-    ${W}/src/libs/mpg123/readers.c
-    ${W}/src/libs/mpg123/tabinit.c
-    ${W}/src/libs/mpg123/libmpg123.c
-    ${W}/src/libs/mpg123/index.c
-    ${W}/src/libs/mpg123/layer1.c
-    ${W}/src/libs/mpg123/layer2.c
-    ${W}/src/libs/mpg123/layer3.c
-    ${W}/src/libs/mpg123/dither.c
-    ${W}/src/libs/mpg123/feature.c
-    ${W}/src/libs/mpg123/synth.c
-    ${W}/src/libs/mpg123/synth_real.c
-    ${W}/src/libs/mpg123/ntom.c
-    ${W}/src/libs/mpg123/synth_8bit.c
-    ${W}/src/libs/mpg123/synth_s32.c
-    ${W}/src/libs/mpg123/stringbuf.c)
-target_compile_definitions(welle_mpg123 PRIVATE OPT_GENERIC)
-target_include_directories(welle_mpg123 PUBLIC ${W}/src/libs/mpg123)
-
-add_library(welle_faad STATIC
-    ${W}/src/libs/faad2/libfaad/bits.c
-    ${W}/src/libs/faad2/libfaad/cfft.c
-    ${W}/src/libs/faad2/libfaad/common.c
-    ${W}/src/libs/faad2/libfaad/decoder.c
-    ${W}/src/libs/faad2/libfaad/drc.c
-    ${W}/src/libs/faad2/libfaad/drm_dec.c
-    ${W}/src/libs/faad2/libfaad/error.c
-    ${W}/src/libs/faad2/libfaad/filtbank.c
-    ${W}/src/libs/faad2/libfaad/hcr.c
-    ${W}/src/libs/faad2/libfaad/huffman.c
-    ${W}/src/libs/faad2/libfaad/ic_predict.c
-    ${W}/src/libs/faad2/libfaad/is.c
-    ${W}/src/libs/faad2/libfaad/lt_predict.c
-    ${W}/src/libs/faad2/libfaad/mdct.c
-    ${W}/src/libs/faad2/libfaad/mp4.c
-    ${W}/src/libs/faad2/libfaad/ms.c
-    ${W}/src/libs/faad2/libfaad/output.c
-    ${W}/src/libs/faad2/libfaad/pns.c
-    ${W}/src/libs/faad2/libfaad/ps_dec.c
-    ${W}/src/libs/faad2/libfaad/ps_syntax.c
-    ${W}/src/libs/faad2/libfaad/pulse.c
-    ${W}/src/libs/faad2/libfaad/rvlc.c
-    ${W}/src/libs/faad2/libfaad/sbr_dct.c
-    ${W}/src/libs/faad2/libfaad/sbr_dec.c
-    ${W}/src/libs/faad2/libfaad/sbr_e_nf.c
-    ${W}/src/libs/faad2/libfaad/sbr_fbt.c
-    ${W}/src/libs/faad2/libfaad/sbr_hfadj.c
-    ${W}/src/libs/faad2/libfaad/sbr_hfgen.c
-    ${W}/src/libs/faad2/libfaad/sbr_huff.c
-    ${W}/src/libs/faad2/libfaad/sbr_qmf.c
-    ${W}/src/libs/faad2/libfaad/sbr_syntax.c
-    ${W}/src/libs/faad2/libfaad/sbr_tf_grid.c
-    ${W}/src/libs/faad2/libfaad/specrec.c
-    ${W}/src/libs/faad2/libfaad/ssr.c
-    ${W}/src/libs/faad2/libfaad/ssr_fb.c
-    ${W}/src/libs/faad2/libfaad/ssr_ipqf.c
-    ${W}/src/libs/faad2/libfaad/syntax.c
-    ${W}/src/libs/faad2/libfaad/tns.c)
-target_compile_definitions(welle_faad PRIVATE HAVE_CONFIG_H)
-target_include_directories(welle_faad PRIVATE ${W}/src/libs/faad2 ${W}/src/libs/faad2/libfaad
-    ${W}/src/libs/faad2/libfaad/codebook PUBLIC ${W}/src/libs/faad2/include)
+set(WELLE_ROOT ${W})
+include(${ROOT}/cmake/welle_bundled.cmake)
 
 add_library(welle_backend STATIC
     ${W}/src/backend/ensemble_wait.cpp ${W}/src/backend/dab-audio.cpp ${W}/src/backend/decoder_adapter.cpp

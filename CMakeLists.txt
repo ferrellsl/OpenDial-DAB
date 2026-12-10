@@ -2,6 +2,8 @@
 #
 # Windows: MSYS2 MinGW-w64 (C:\msys64\mingw64) + CMake + Ninja, like OpenDial's windows/ build.
 #   needs mingw-w64-x86_64-{gcc,cmake,ninja,fftw,faad2,mpg123}
+# 32-bit Windows (C:\msys64\mingw32): -DOPENDIAL_BUNDLED_LIBS=ON builds welle.io's own FAAD2
+#   and KISS FFT instead (MSYS2 has no i686 faad2/fftw); needs mingw-w64-i686-{gcc,cmake,ninja,mpg123}.
 # The welle.io sources are used unchanged from external/welle.io (GPL-2.0-or-later).
 # external/welle.io is a git submodule (clone with --recursive).
 # engine/iq/iqsource.hpp is OpenDial's sample-source interface (iq::Source), copied from
@@ -18,16 +20,35 @@ endif()
 set(CMAKE_C_FLAGS_RELEASE "-O2")
 set(CMAKE_CXX_FLAGS_RELEASE "-O2")
 
+option(OPENDIAL_BUNDLED_LIBS "Use welle.io's bundled FAAD2, mpg123 and KISS FFT" OFF)
+
 find_package(Threads REQUIRED)
-find_path(FAAD_INCLUDE neaacdec.h REQUIRED)
-find_library(FAAD_LIB NAMES libfaad.a faad REQUIRED)
-find_path(MPG123_INCLUDE mpg123.h REQUIRED)
-find_library(MPG123_LIB NAMES libmpg123.a mpg123 REQUIRED)
-find_path(FFTW_INCLUDE fftw3.h REQUIRED)
-find_library(FFTW_LIB NAMES libfftw3f.a fftw3f REQUIRED)
+set(W ${WELLE}/src)
+if(OPENDIAL_BUNDLED_LIBS)
+    # FAAD2 and the FFT from welle.io; mpg123 still MSYS2's (welle.io's copy is POSIX-only)
+    set(WELLE_ROOT ${WELLE})
+    set(WELLE_BUNDLED_MPG123 OFF)
+    include(${CMAKE_SOURCE_DIR}/cmake/welle_bundled.cmake)
+    find_path(MPG123_INCLUDE mpg123.h REQUIRED)
+    find_library(MPG123_LIB NAMES libmpg123.a mpg123 REQUIRED)
+    set(AUDIO_LIBS welle_faad ${MPG123_LIB})
+    set(FFT_SOURCES ${W}/libs/kiss_fft/kiss_fft.c)
+    set(FFT_DEFS KISSFFT MPG123_STATIC)
+    set(FFT_INCLUDE ${W}/libs/kiss_fft ${MPG123_INCLUDE})
+else()
+    find_path(FAAD_INCLUDE neaacdec.h REQUIRED)
+    find_library(FAAD_LIB NAMES libfaad.a faad REQUIRED)
+    find_path(MPG123_INCLUDE mpg123.h REQUIRED)
+    find_library(MPG123_LIB NAMES libmpg123.a mpg123 REQUIRED)
+    find_path(FFTW_INCLUDE fftw3.h REQUIRED)
+    find_library(FFTW_LIB NAMES libfftw3f.a fftw3f REQUIRED)
+    set(AUDIO_LIBS ${FAAD_LIB} ${MPG123_LIB} ${FFTW_LIB})
+    set(FFT_SOURCES)
+    set(FFT_DEFS MPG123_STATIC)
+    set(FFT_INCLUDE ${FAAD_INCLUDE} ${MPG123_INCLUDE} ${FFTW_INCLUDE})
+endif()
 
 # ---- welle.io's DAB backend (OFDM, FIC, MSC, DAB/DAB+ audio, PAD: DLS + MOT) ----
-set(W ${WELLE}/src)
 add_library(welle_backend STATIC
     ${W}/backend/ensemble_wait.cpp ${W}/backend/dab-audio.cpp ${W}/backend/decoder_adapter.cpp
     ${W}/backend/dab_decoder.cpp ${W}/backend/mp2_scf_crc.cpp ${W}/backend/dabplus_decoder.cpp
@@ -40,13 +61,13 @@ add_library(welle_backend STATIC
     ${W}/backend/protTables.cpp ${W}/backend/radio-receiver.cpp ${W}/backend/tools.cpp
     ${W}/backend/uep-protection.cpp ${W}/backend/viterbi.cpp
     ${W}/various/channels.cpp ${W}/various/fft.cpp ${W}/various/profiling.cpp
-    ${W}/libs/fec/decode_rs_char.c ${W}/libs/fec/encode_rs_char.c ${W}/libs/fec/init_rs_char.c)
+    ${W}/libs/fec/decode_rs_char.c ${W}/libs/fec/encode_rs_char.c ${W}/libs/fec/init_rs_char.c
+    ${FFT_SOURCES})
 set_target_properties(welle_backend PROPERTIES CXX_STANDARD 17)
-target_compile_definitions(welle_backend PUBLIC DABLIN_AAC_FAAD2 _USE_MATH_DEFINES NOMINMAX MPG123_STATIC)
+target_compile_definitions(welle_backend PUBLIC DABLIN_AAC_FAAD2 _USE_MATH_DEFINES NOMINMAX ${FFT_DEFS})
 target_include_directories(welle_backend PUBLIC
-    ${W} ${W}/backend ${W}/various ${W}/input ${W}/libs/fec
-    ${FAAD_INCLUDE} ${MPG123_INCLUDE} ${FFTW_INCLUDE})
-target_link_libraries(welle_backend PUBLIC ${FAAD_LIB} ${MPG123_LIB} ${FFTW_LIB} Threads::Threads)
+    ${W} ${W}/backend ${W}/various ${W}/input ${W}/libs/fec ${FFT_INCLUDE})
+target_link_libraries(welle_backend PUBLIC ${AUDIO_LIBS} Threads::Threads)
 if(WIN32)
     target_link_libraries(welle_backend PUBLIC shlwapi)   # static mpg123 uses PathCombineW & co.
 endif()

@@ -24,7 +24,7 @@ namespace {
 
 JavaVM *gVm = nullptr;
 jclass gCls = nullptr;   // io.github.ferrellsl.opendialdab.DabNative
-jmethodID mSync, mSnr, mAudio, mDls, mSlide, mScanFound, mEnded, mEnsemble;
+jmethodID mSync, mSnr, mAudio, mDls, mSlide, mScanFound, mEnded, mEnsemble, mErrors, mMessage;
 
 // Attaches the calling native thread to the JVM once, and detaches it when the thread ends.
 struct ThreadEnv {
@@ -79,12 +79,18 @@ struct JniListener : dab::Listener {
         e->CallStaticVoidMethod(gCls, mEnsemble, l);
         e->DeleteLocalRef(l);
     }
-    void onAudio(const int16_t *pcm, size_t n, int rate, const std::string &) override {
+    void onAudio(const int16_t *pcm, size_t n, int rate, const std::string &mode) override {
         auto e = tEnv.get();
         jshortArray a = e->NewShortArray(jsize(n));
         e->SetShortArrayRegion(a, 0, jsize(n), pcm);
-        e->CallStaticVoidMethod(gCls, mAudio, a, jint(rate));   // blocks in AudioTrack.write: paces the decoder
+        jstring m = str(e, safeUtf8(mode));
+        e->CallStaticVoidMethod(gCls, mAudio, a, jint(rate), m);   // blocks in AudioTrack.write: paces the decoder
+        e->DeleteLocalRef(m);
         e->DeleteLocalRef(a);
+    }
+    void onErrors(int frame, int aac, bool rsUncorrected, int rsCorrected) override {
+        auto e = tEnv.get();
+        e->CallStaticVoidMethod(gCls, mErrors, jint(frame), jint(aac), jboolean(rsUncorrected), jint(rsCorrected));
     }
     void onDls(const std::string &t) override {
         auto e = tEnv.get();
@@ -99,7 +105,13 @@ struct JniListener : dab::Listener {
         e->CallStaticVoidMethod(gCls, mSlide, a);
         e->DeleteLocalRef(a);
     }
-    void onMessage(bool err, const std::string &t) override { LOGI("%s: %s", err ? "error" : "info", t.c_str()); }
+    void onMessage(bool err, const std::string &t) override {
+        LOGI("%s: %s", err ? "error" : "info", t.c_str());
+        auto e = tEnv.get();
+        jstring s = str(e, safeUtf8(t));
+        e->CallStaticVoidMethod(gCls, mMessage, jboolean(err), s);
+        e->DeleteLocalRef(s);
+    }
     void onInputEnded() override { auto e = tEnv.get(); e->CallStaticVoidMethod(gCls, mEnded); }
 };
 
@@ -124,7 +136,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *) {
     gCls = static_cast<jclass>(e->NewGlobalRef(c));
     mSync = e->GetStaticMethodID(gCls, "cbSync", "(Z)V");
     mSnr = e->GetStaticMethodID(gCls, "cbSnr", "(F)V");
-    mAudio = e->GetStaticMethodID(gCls, "cbAudio", "([SI)V");
+    mAudio = e->GetStaticMethodID(gCls, "cbAudio", "([SILjava/lang/String;)V");
+    mErrors = e->GetStaticMethodID(gCls, "cbErrors", "(IIZI)V");
+    mMessage = e->GetStaticMethodID(gCls, "cbMessage", "(ZLjava/lang/String;)V");
     mDls = e->GetStaticMethodID(gCls, "cbDls", "(Ljava/lang/String;)V");
     mSlide = e->GetStaticMethodID(gCls, "cbSlide", "([B)V");
     mScanFound = e->GetStaticMethodID(gCls, "cbScanFound", "(Ljava/lang/String;Ljava/lang/String;)V");
@@ -169,14 +183,17 @@ JNIEXPORT void JNICALL FN(scan)(JNIEnv *e, jobject, jint dwellMs) {
 
 JNIEXPORT void JNICALL FN(stopScan)(JNIEnv *, jobject) { gStopScan = true; }
 
-// Each service as one line: "sid<TAB>label<TAB>kind<TAB>kbps", kind = DAB+ / DAB / data.
+// Each service as one line: "sid<TAB>label<TAB>kind<TAB>kbps<TAB>pty<TAB>subch<TAB>protection<TAB>short label",
+// kind = DAB+ / DAB / data.
 JNIEXPORT jobjectArray JNICALL FN(services)(JNIEnv *e, jobject) {
     auto list = engine().services();
     jobjectArray arr = e->NewObjectArray(jsize(list.size()), e->FindClass("java/lang/String"), nullptr);
     for (size_t i = 0; i < list.size(); i++) {
         const auto &s = list[i];
         std::string line = std::to_string(s.sid) + "\t" + safeUtf8(s.label) + "\t" +
-                           (s.audio ? (s.dabPlus ? "DAB+" : "DAB") : "data") + "\t" + std::to_string(s.bitrate);
+                           (s.audio ? (s.dabPlus ? "DAB+" : "DAB") : "data") + "\t" + std::to_string(s.bitrate) + "\t" +
+                           std::to_string(s.pty) + "\t" + std::to_string(s.subchId) + "\t" + s.protection + "\t" +
+                           safeUtf8(s.shortLabel);
         jstring js = str(e, line);
         e->SetObjectArrayElement(arr, jsize(i), js);
         e->DeleteLocalRef(js);
@@ -184,7 +201,10 @@ JNIEXPORT jobjectArray JNICALL FN(services)(JNIEnv *e, jobject) {
     return arr;
 }
 
-JNIEXPORT jstring JNICALL FN(ensemble)(JNIEnv *e, jobject) { return str(e, safeUtf8(engine().ensembleLabel())); }
+// "label<TAB>EId"
+JNIEXPORT jstring JNICALL FN(ensemble)(JNIEnv *e, jobject) {
+    return str(e, safeUtf8(engine().ensembleLabel()) + "\t" + std::to_string(engine().ensembleId()));
+}
 
 JNIEXPORT jboolean JNICALL FN(play)(JNIEnv *, jobject, jint sid) { return engine().play(uint32_t(sid)); }
 

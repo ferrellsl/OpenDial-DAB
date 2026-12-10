@@ -25,7 +25,13 @@ object DabNative {
         fun onSlide(data: ByteArray)
         fun onScanFound(channel: String, label: String)
         fun onEnded()
+        fun onErrors(frame: Int, aac: Int, rsUncorrected: Boolean, rsCorrected: Int)
+        fun onMessage(error: Boolean, text: String)
     }
+
+    /** What the decoder says it is playing ("HE-AAC v2 stereo 48 kHz"...), from the latest audio block. */
+    @Volatile var audioMode = ""
+    @Volatile var audioRate = 0
 
     @Volatile var listener: Listener? = null
 
@@ -56,7 +62,9 @@ object DabNative {
         }
     }
 
-    @JvmStatic fun cbAudio(pcm: ShortArray, rate: Int) {
+    @JvmStatic fun cbAudio(pcm: ShortArray, rate: Int, mode: String) {
+        audioMode = mode
+        audioRate = rate
         if (muted) return
         val t = synchronized(audioLock) {
             if (track == null || rate != trackRate) {
@@ -88,4 +96,8 @@ object DabNative {
     @JvmStatic fun cbSlide(data: ByteArray) { listener?.onSlide(data) }
     @JvmStatic fun cbScanFound(channel: String, label: String) { listener?.onScanFound(channel, label) }
     @JvmStatic fun cbEnded() { listener?.onEnded() }
+    @JvmStatic fun cbErrors(frame: Int, aac: Int, rsUncorrected: Boolean, rsCorrected: Int) {
+        listener?.onErrors(frame, aac, rsUncorrected, rsCorrected)
+    }
+    @JvmStatic fun cbMessage(error: Boolean, text: String) { listener?.onMessage(error, text) }
 }
