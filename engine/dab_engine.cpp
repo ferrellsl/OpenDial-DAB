@@ -174,3 +174,19 @@ void Engine::onMOT(const mot_file_t &f) {
 }
 
 }  // namespace dab
+
+namespace dab {
+
+std::vector<int> Engine::gainSteps() const { return input_ ? input_->source().gainSteps() : std::vector<int>(); }
+
+void Engine::setGain(int tenths, bool agc) {
+    if (!input_) return;
+    auto &src = input_->source();
+    if (agc) { src.setGainMode(false); return; }
+    src.setGainMode(true);
+    src.setGain(tenths);
+}
+
+std::string Engine::sourceDescription() const { return input_ ? input_->getDescription() : std::string(); }
+
+}  // namespace dab

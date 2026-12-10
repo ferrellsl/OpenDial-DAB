@@ -3,7 +3,9 @@
 DAB/DAB+ radio for RTL-SDR (USB, rtl_tcp, SpyServer) on Windows and Android, built from
 welle.io's DAB backend and wrapped in an OpenDial-style UI.
 
-Status (2026-12-10): **milestone 1 done.** `opendial-dab-cli` decodes a DAB+ (HE-AAC) or DAB
+Status (2026-12-10): **milestone 1 done, plus a first Android app (0.1):** live USB RTL-SDR
+or a recording, channel list and scan, services, DLS, slideshow (see the README).
+Milestone 1: `opendial-dab-cli` decodes a DAB+ (HE-AAC) or DAB
 (MP2) service from an IQ recording through the real engine path (OpenDial `iq::Source` →
 `dab::IqSourceInput` → welle.io), with the DLS text and MOT slideshow. The recording is a test
 ensemble made with the ODR tools, since nothing is on the air in the US.
@@ -123,7 +125,8 @@ That still needs checking; welle.io's own Android build uses KISS FFT and its bu
    load / attenuator at low level for a bench test.
 3. Windows app: Win32 window in OpenDial's look: scan, ensemble and service list, play, DLS,
    slideshow, SNR. WASAPI at 48 kHz.
-4. Android: JNI engine, the OpenDial Kotlin UI reshaped for ensembles and services.
+4. Android: **0.1 done** (one screen, `android/`). Next: a foreground service for background
+   playback, presets, rtl_tcp, OpenDial's gain keeper, the OpenDial look.
 5. Extras: SPI logos, DL Plus, recording, TII, constellation view, L-band (1452-1492 MHz,
    within an RTL-SDR's range).
 

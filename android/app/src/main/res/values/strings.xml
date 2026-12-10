@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">OpenDial-DAB</string>
+    <string name="usb">USB RTL-SDR</string>
+    <string name="open_file">Open recording</string>
+    <string name="tune">Tune</string>
+    <string name="scan">Scan</string>
+    <string name="stop_scan">Stop</string>
+    <string name="auto_gain">Auto gain</string>
+    <string name="no_source">Connect an RTL-SDR, or open an IQ recording (2.048 MS/s, u8).</string>
+</resources>

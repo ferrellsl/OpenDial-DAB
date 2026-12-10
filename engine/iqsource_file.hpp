@@ -27,6 +27,11 @@ public:
         : path_(path), fmt_(fmt), realtime_(realtime), loop_(loop) {
         f_ = std::fopen(path.c_str(), "rb");
     }
+    // An open file descriptor (Android: from the system's file picker). Takes it over.
+    FileSource(int fd, const std::string &name, Format fmt, bool realtime, bool loop)
+        : path_(name), fmt_(fmt), realtime_(realtime), loop_(loop) {
+        f_ = fdopen(fd, "rb");
+    }
     ~FileSource() override { if (f_) std::fclose(f_); }
 
     bool ok() const { return f_ != nullptr; }

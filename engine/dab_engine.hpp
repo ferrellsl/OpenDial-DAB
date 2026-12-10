@@ -93,6 +93,11 @@ public:
     void scan(int dwellMs, const std::function<void(const Channel &, const std::string &label)> &found,
               const std::function<bool()> &stop);
 
+    // ---- gain (tenths of a dB, as OpenDial's sources count it) ----
+    std::vector<int> gainSteps() const;          // empty: the source has no gain (a recording)
+    void setGain(int tenths, bool agc);          // agc = the tuner's own AGC
+    std::string sourceDescription() const;
+
 private:
     // ---- RadioControllerInterface (welle.io's receiver -> us) ----
     void onSNR(float snr) override;
