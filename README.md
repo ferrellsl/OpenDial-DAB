@@ -13,9 +13,12 @@ fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 >   USB** (or plays an IQ recording): Band III scan, services, favorites, DAB+ and DAB audio,
 >   DLS text, MOT slideshow and signal details;
 > - a **command-line decoder** (Windows 64- and 32-bit, Linux) that plays a service from an
->   IQ recording to a WAV file, with DLS text and slideshow images.
+>   IQ recording to a WAV file, with DLS text and slideshow images. The Linux CLI also
+>   receives live from an **rtl_tcp** server (`--rtltcp host:port --scan` / `--channel`;
+>   see below).
 >
-> rtl_tcp / SpyServer input comes next. See [docs/PLAN.md](docs/PLAN.md).
+> rtl_tcp in the Windows/Android apps and SpyServer input come next. See
+> [docs/PLAN.md](docs/PLAN.md).
 > Downloads: [Releases](https://github.com/ferrellsl/OpenDial-DAB/releases).
 >
 > It was developed in the US, where there is no DAB on the air, against a test ensemble made
@@ -90,6 +93,35 @@ been tested with recordings, since there is no DAB in the US. Please report how 
    Options: `--format u8|s8` (u8 is the RTL-SDR format; s8 for HackRF recordings),
    `--realtime` (play at the real speed instead of as fast as possible), `--loop`,
    `--timeout SECONDS`.
+
+### Live from an rtl_tcp server (no USB dongle needed on this machine)
+
+If the RTL-SDR is plugged into another computer (or a Raspberry Pi) running
+[`rtl_tcp`](https://github.com/keenerd/rtl-sdr), the Linux CLI can receive from it over the
+network instead of from a recording. On the server machine, start e.g.:
+
+```
+rtl_tcp -a 0.0.0.0 -p 1234          # dongle on the server; -a -p as needed
+```
+
+Then here:
+
+```
+opendial-dab-cli --rtltcp 192.168.1.50:1234 --scan --play
+opendial-dab-cli --rtltcp 192.168.1.50:1234 --channel 5C --service "BBC" --wav radio.wav
+opendial-dab-cli --rtltcp 192.168.1.50:1234 --scan-only        # just list what is on the air
+```
+
+`--scan` dwells on every Band III channel (5A-13F) and plays the first ensemble found;
+`--channel` tunes one channel directly. `--play` sends the decoded audio to
+`aplay` (Linux, ALSA); without it, `--wav` records it while DLS text and slides appear on the
+terminal. `--gain-db 30` / `--gain 300` (tenths of a dB) / `--agc` set the tuner's gain;
+by default the middle of the tuner's known steps is used. `--timeout 0` runs until Ctrl-C;
+the default is 120 s. The many sync messages on stderr are welle.io's own.
+
+No dongle at hand for a first try? `tools/testsignal/rtltcp_replay.py` is an rtl_tcp server
+that plays an IQ recording: `python3 tools/testsignal/rtltcp_replay.py 12B.iq 1234 --live`,
+then point the CLI at it as above.
 
 ## Build
 

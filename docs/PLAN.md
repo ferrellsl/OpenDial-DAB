@@ -122,6 +122,13 @@ That still needs checking; welle.io's own Android build uses KISS FFT and its bu
 2. CLI with live sources: `--rtltcp host:port`, `--usb`, `--spyserver host:port` (the OpenDial
    headers as they are), `--channel 5C`, `--scan`. Test: ODR-DabMod output → **rtl_tcp server
    fed from a file** (an IQ playback server in WSL), so the whole network path runs without RF.
+   **Progress:** `--rtltcp` on the Linux CLI is in (`engine/iq/iqsource_tcp.hpp` from OpenDial,
+   `--channel`/`--scan`/`--scan-only`, `--gain-db`/`--agc`, `--play` via aplay), tested
+   against `tools/testsignal/rtltcp_replay.py` playing a real BBC National DAB recording
+   (ensemble + services + DLS + audio over TCP, 0 errors) and live against a real rtl_tcp
+   server on the air in Germany (Band III scan found DR Deutschland, Antenne DE, NDR, hr and
+   MDR ensembles; DAB+ playback with DLS, 0 AAC errors). Still open: `--usb` and
+   `--spyserver` in the CLI, rtl_tcp in the Windows/Android apps.
    With RF: a HackRF or PlutoSDR can transmit the ODR ensemble into a dummy
    load / attenuator at low level for a bench test.
 3. Windows app: Win32 window in OpenDial's look: scan, ensemble and service list, play, DLS,
