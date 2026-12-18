@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=OpenDial-DAB
+GenericName=DAB Radio
+Comment=DAB and DAB+ radio for an RTL-SDR, on this computer or through rtl_tcp
+Exec=opendial-dab %f
+Icon=opendial-dab
+Terminal=false
+Categories=AudioVideo;Audio;HamRadio;
+Keywords=DAB;DAB+;radio;SDR;RTL-SDR;rtl_tcp;
+StartupNotify=true
+StartupWMClass=opendial-dab

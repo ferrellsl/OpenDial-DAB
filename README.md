@@ -6,16 +6,18 @@ fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 
 ![OpenDial-DAB for Windows playing a DAB+ service](docs/screenshots/windows.png)
 
-> **Early days (0.3).** Three things to try:
+> **Early days (0.4).** Four things to try:
 > - a **Windows app** (64- and 32-bit) with OpenDial's look, for an RTL-SDR on USB or an IQ
 >   recording;
+> - a **Linux app** (x86_64, `.deb` or `.tar.gz`) with the same look, for an RTL-SDR on USB, an
+>   **rtl_tcp** server or an IQ recording;
 > - an **Android app** with the same look that receives DAB/DAB+ live from an **RTL-SDR on
 >   USB** (or plays an IQ recording): Band III scan, services, favorites, DAB+ and DAB audio,
 >   DLS text, MOT slideshow and signal details;
-> - a **command-line decoder** (Windows 64- and 32-bit, Linux) that plays a service from an
->   IQ recording to a WAV file, with DLS text and slideshow images. The Linux CLI also
->   receives live from an **rtl_tcp** server (`--rtltcp host:port --scan` / `--channel`;
->   see below).
+> - a **command-line decoder** (Windows 64- and 32-bit, Linux x86_64 and arm64 for the
+>   Raspberry Pi) that plays a service from an IQ recording to a WAV file, with DLS text and
+>   slideshow images. The Linux CLI also receives live from an **rtl_tcp** server
+>   (`--rtltcp host:port --scan` / `--channel`; see below).
 >
 > rtl_tcp in the Windows/Android apps and SpyServer input come next. See
 > [docs/PLAN.md](docs/PLAN.md).
@@ -49,6 +51,31 @@ favorites are kept in `%APPDATA%\OpenDial-DAB`, slides and the log in `%LOCALAPP
 As on Android, the USB path is OpenDial's proven dongle code, but with no DAB in the US the app
 has only been tested with recordings. Please report how it does on the air.
 
+## Linux app
+
+![OpenDial-DAB for Linux playing a DAB+ service](docs/screenshots/linux.png)
+
+The same window as on Windows (GTK 3), for 64-bit x86 Linux with glibc 2.35 or later: Ubuntu
+22.04+, Debian 12+, Linux Mint 21+, Fedora 36+. From the Releases page:
+
+- **`opendial-dab_0.4_amd64.deb`** (Ubuntu, Debian, Mint): `sudo apt install ./opendial-dab_0.4_amd64.deb`.
+  It adds OpenDial-DAB to the menu (Sound & Video), `opendial-dab-cli` to the PATH and a udev
+  rule so you can open the RTL-SDR without root. Replug the dongle after installing.
+- **`OpenDial-DAB-0.4-linux-x86_64.tar.gz`** (any distribution): unpack it and run
+  `./install.sh` (for you, no root: `~/.local/opt/opendial-dab` and a menu entry), then once
+  `sudo ./install.sh --udev` for the USB dongle. `sudo ./install.sh --system` installs for
+  everyone, `--uninstall` removes it. Or just run `./opendial-dab` from the folder.
+
+It works like the Windows app (same buttons and keys), and its **⚙** also has **Connect to an
+rtl_tcp server** (T): the dongle on another computer or a Raspberry Pi running
+`rtl_tcp -a 0.0.0.0 -s 2048000`. It reconnects to that server the next time it starts.
+From the command line: `opendial-dab [recording.iq] [--rtltcp HOST[:PORT]] [--channel 12B]`.
+The audio goes to PulseAudio (or PipeWire). Settings and favorites are kept in
+`~/.config/opendial-dab`, slides and the log in `~/.local/share/opendial-dab`. The DVB-T TV
+driver is detached from the dongle automatically, so no blacklist is needed. As with the other
+apps, it has been tested only with recordings and an rtl_tcp replay of them: please report how it
+does on the air.
+
 ## Android app
 
 From the Releases page install `OpenDial-DAB-0.2.apk` (64-bit ARM phones and tablets) or
@@ -71,6 +98,11 @@ rtl_tcp yet. The USB dongle code is OpenDial's (proven with HD Radio), but this 
 been tested with recordings, since there is no DAB in the US. Please report how it does.
 
 ## Command-line decoder: try it with your own DAB station
+
+Downloads: `OpenDial-DAB-CLI-0.4-linux-x86_64.tar.gz` and `OpenDial-DAB-CLI-0.4-linux-arm64.tar.gz`
+(Raspberry Pi 3/4/5 with a 64-bit OS, Raspberry Pi OS 12 "bookworm" or later) need nothing but
+glibc 2.35+; the Linux app's packages include it too. On Windows, `opendial-dab-cli.exe` comes in
+the Windows app's zip.
 
 1. Record about 30 seconds of a DAB channel with an RTL-SDR at 2.048 MS/s (the `rtl_sdr` tool
    comes with the RTL-SDR drivers). Example for channel 12B (225.648 MHz):
@@ -147,8 +179,12 @@ self-contained (no DLLs).
 the PATH, and add `-DOPENDIAL_BUNDLED_LIBS=ON` (MSYS2 no longer has 32-bit FAAD2 or FFTW, so
 welle.io's bundled FAAD2 and KISS FFT are used).
 
-**Linux:** the same, with `cmake ninja-build libfftw3-dev libfaad-dev libmpg123-dev`
-(tested on Ubuntu 24.04).
+**Linux:** the same, with `cmake ninja-build g++ libfftw3-dev libfaad-dev libmpg123-dev` for the
+command-line decoder, plus `libgtk-3-dev libpulse-dev libusb-1.0-0-dev` for the app
+(`build/opendial-dab`, with its `build/data` folder; `-DOPENDIAL_LINUX_GUI=OFF` builds the CLI
+alone). Ubuntu 22.04 or later. `linux/packaging/package.sh` builds the release packages
+(`.deb`, `.tar.gz`, and the CLI for x86_64 and arm64) into `dist/<version>`; the comment at its
+top lists what to install, and it should run on Ubuntu 22.04 so the programs run there too.
 
 **Android:** Android Studio, or `android\gradlew assembleRelease` with the Android SDK and
 NDK 30 (see `android/app/build.gradle.kts`; without a `keystore.properties` the APK is unsigned).
@@ -166,6 +202,7 @@ ODR-PadEnc, ODR-DabMux and ODR-DabMod (see the script for setup; runs on Linux o
 
 GPL-3.0 (see COPYING). Uses welle.io (GPL-2.0-or-later), FAAD2 (GPL-2.0-or-later),
 FFTW (GPL-2.0-or-later), mpg123 (LGPL-2.1), Phil Karn's FEC library (LGPL-2.1),
-KISS FFT (BSD-3), librtlsdr (GPL-2.0-or-later) and libusb (LGPL-2.1). The Android and Windows
-apps' look, icons and code come from OpenDial; its display font is DSEG7 by Keshikan (SIL OFL 1.1).
+KISS FFT (BSD-3), librtlsdr (GPL-2.0-or-later), libusb (LGPL-2.1) and, on Linux, GTK 3
+(LGPL-2.1). The Android, Windows and Linux apps' look, icons and code come from OpenDial; its
+display font is DSEG7 by Keshikan (SIL OFL 1.1).
 Thanks to the welle.io authors and to Opendigitalradio for the ODR tools.

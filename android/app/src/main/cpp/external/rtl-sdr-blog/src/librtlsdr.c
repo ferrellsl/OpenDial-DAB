@@ -1745,6 +1745,7 @@ err:
  * The fd stays owned by Android: rtlsdr_close() does NOT close it; closing
  * the UsbDeviceConnection in Kotlin does.
  */
+#if defined(LIBUSB_API_VERSION) && LIBUSB_API_VERSION >= 0x0100010A   /* libusb 1.0.27: libusb_init_context */
 int rtlsdr_open_fd(rtlsdr_dev_t **out_dev, int fd)
 {
 	int r;
@@ -1795,6 +1796,15 @@ err:
 
 	return r;
 }
+#else
+/* An older libusb (Ubuntu 22.04 has 1.0.25; the Linux desktop app): no fd wrapping, which only Android needs */
+int rtlsdr_open_fd(rtlsdr_dev_t **out_dev, int fd)
+{
+	(void)out_dev;
+	(void)fd;
+	return -ENOSYS;
+}
+#endif
 
 int rtlsdr_close(rtlsdr_dev_t *dev)
 {

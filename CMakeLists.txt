@@ -21,16 +21,31 @@ set(CMAKE_C_FLAGS_RELEASE "-O2")
 set(CMAKE_CXX_FLAGS_RELEASE "-O2")
 
 option(OPENDIAL_BUNDLED_LIBS "Use welle.io's bundled FAAD2, mpg123 and KISS FFT" OFF)
+# Linux release builds: welle.io's mpg123 instead of the system's (Ubuntu ships no libmpg123.a),
+# so the packages need no libmpg123 at run time.
+option(OPENDIAL_BUNDLED_MPG123 "Use welle.io's bundled mpg123 (POSIX only)" OFF)
+# Linux release builds: link FFTW and FAAD2 statically and libstdc++/libgcc too.
+option(OPENDIAL_STATIC_LINUX "Link the Linux programs as self-contained as practical" OFF)
 
 find_package(Threads REQUIRED)
 set(W ${WELLE}/src)
 if(OPENDIAL_BUNDLED_LIBS)
     # FAAD2 and the FFT from welle.io; mpg123 still MSYS2's (welle.io's copy is POSIX-only)
+    # (Linux, e.g. the arm64 CLI: welle.io's mpg123 too, so nothing but libc is needed)
     set(WELLE_ROOT ${WELLE})
-    set(WELLE_BUNDLED_MPG123 OFF)
+    if(WIN32)
+        set(WELLE_BUNDLED_MPG123 OFF)
+    else()
+        set(WELLE_BUNDLED_MPG123 ON)
+    endif()
     include(${CMAKE_SOURCE_DIR}/cmake/welle_bundled.cmake)
-    find_path(MPG123_INCLUDE mpg123.h REQUIRED)
-    find_library(MPG123_LIB NAMES libmpg123.a mpg123 REQUIRED)
+    if(WELLE_BUNDLED_MPG123)
+        set(MPG123_LIB welle_mpg123)
+        set(MPG123_INCLUDE ${WELLE}/src/libs/mpg123)
+    else()
+        find_path(MPG123_INCLUDE mpg123.h REQUIRED)
+        find_library(MPG123_LIB NAMES libmpg123.a mpg123 REQUIRED)
+    endif()
     set(AUDIO_LIBS welle_faad ${MPG123_LIB})
     set(FFT_SOURCES ${W}/libs/kiss_fft/kiss_fft.c)
     set(FFT_DEFS KISSFFT MPG123_STATIC)
@@ -38,8 +53,16 @@ if(OPENDIAL_BUNDLED_LIBS)
 else()
     find_path(FAAD_INCLUDE neaacdec.h REQUIRED)
     find_library(FAAD_LIB NAMES libfaad.a faad REQUIRED)
-    find_path(MPG123_INCLUDE mpg123.h REQUIRED)
-    find_library(MPG123_LIB NAMES libmpg123.a mpg123 REQUIRED)
+    if(OPENDIAL_BUNDLED_MPG123 AND NOT WIN32)
+        set(WELLE_ROOT ${WELLE})
+        set(WELLE_BUNDLED_MPG123 ON)
+        include(${CMAKE_SOURCE_DIR}/cmake/welle_bundled.cmake)
+        set(MPG123_LIB welle_mpg123)
+        set(MPG123_INCLUDE ${WELLE}/src/libs/mpg123)
+    else()
+        find_path(MPG123_INCLUDE mpg123.h REQUIRED)
+        find_library(MPG123_LIB NAMES libmpg123.a mpg123 REQUIRED)
+    endif()
     find_path(FFTW_INCLUDE fftw3.h REQUIRED)
     find_library(FFTW_LIB NAMES libfftw3f.a fftw3f REQUIRED)
     set(AUDIO_LIBS ${FAAD_LIB} ${MPG123_LIB} ${FFTW_LIB})
@@ -84,6 +107,9 @@ set_target_properties(opendial-dab-cli PROPERTIES CXX_STANDARD 17)
 target_link_libraries(opendial-dab-cli dabengine)
 if(WIN32)
     target_link_options(opendial-dab-cli PRIVATE -static)   # one self-contained exe
+elseif(OPENDIAL_STATIC_LINUX)
+    # only glibc stays shared (a static one can't look up host names reliably): runs on glibc 2.35+
+    target_link_options(opendial-dab-cli PRIVATE -static-libstdc++ -static-libgcc)
 endif()
 
 # ---- OpenDial-DAB for Windows: the window (OpenDial for Windows' look), USB RTL-SDR, WASAPI ----
@@ -119,6 +145,45 @@ if(WIN32)
     target_link_options(OpenDial-DAB PRIVATE -static -municode -mwindows)
     set(DATA_OUT ${CMAKE_BINARY_DIR}/data)
     add_custom_command(TARGET OpenDial-DAB POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${DATA_OUT}/fonts
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/android/app/src/main/res/font/dseg7_classic_bold.ttf ${DATA_OUT}/fonts/DSEG7Classic-Bold.ttf
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/android/app/src/main/assets/licenses ${DATA_OUT}/licenses)
+endif()
+
+# ---- OpenDial-DAB for Linux: the same window in GTK 3 + Cairo/Pango, USB RTL-SDR, rtl_tcp, PulseAudio ----
+#   needs libgtk-3-dev libpulse-dev libusb-1.0-0-dev (Ubuntu 22.04 or later)
+option(OPENDIAL_LINUX_GUI "Build the Linux desktop app (GTK 3)" ON)
+if(UNIX AND NOT APPLE AND NOT ANDROID AND OPENDIAL_LINUX_GUI)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0)
+    pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse-simple)
+    pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
+    pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+    set(EXT ${CMAKE_SOURCE_DIR}/android/app/src/main/cpp/external)
+    set(LNX ${CMAKE_SOURCE_DIR}/linux)
+    # the same RTL-SDR Blog driver as the Windows and Android apps (V4 support), on the system's libusb;
+    # it detaches the DVB-T kernel driver itself, so no blacklist is needed
+    add_library(rtlsdr_linux STATIC
+        ${EXT}/rtl-sdr-blog/src/librtlsdr.c ${EXT}/rtl-sdr-blog/src/tuner_e4k.c
+        ${EXT}/rtl-sdr-blog/src/tuner_fc0012.c ${EXT}/rtl-sdr-blog/src/tuner_fc0013.c
+        ${EXT}/rtl-sdr-blog/src/tuner_fc2580.c ${EXT}/rtl-sdr-blog/src/tuner_r82xx.c)
+    target_include_directories(rtlsdr_linux PUBLIC ${EXT}/rtl-sdr-blog/include)
+    target_compile_definitions(rtlsdr_linux PUBLIC rtlsdr_STATIC PRIVATE DETACH_KERNEL_DRIVER=1)
+    target_link_libraries(rtlsdr_linux PUBLIC PkgConfig::LIBUSB)
+
+    add_executable(opendial-dab
+        ${LNX}/src/main.cpp ${LNX}/src/radio.cpp ${LNX}/src/audio.cpp ${LNX}/src/store.cpp
+        ${LNX}/src/util.cpp ${CMAKE_SOURCE_DIR}/windows/compat/winlog.cpp)
+    set_target_properties(opendial-dab PROPERTIES CXX_STANDARD 17)
+    # windows/compat: the android/log.h stand-in (the engine's log goes to a file), shared with Windows
+    target_include_directories(opendial-dab PRIVATE ${CMAKE_SOURCE_DIR}/windows/compat ${LNX}/src)
+    target_compile_definitions(opendial-dab PRIVATE OPENDIAL_DATADIR="${CMAKE_INSTALL_PREFIX}/share/opendial-dab")
+    target_link_libraries(opendial-dab dabengine rtlsdr_linux PkgConfig::GTK3 PkgConfig::PULSE PkgConfig::FONTCONFIG)
+    if(OPENDIAL_STATIC_LINUX)
+        target_link_options(opendial-dab PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+    set(DATA_OUT ${CMAKE_BINARY_DIR}/data)
+    add_custom_command(TARGET opendial-dab POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory ${DATA_OUT}/fonts
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/android/app/src/main/res/font/dseg7_classic_bold.ttf ${DATA_OUT}/fonts/DSEG7Classic-Bold.ttf
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/android/app/src/main/assets/licenses ${DATA_OUT}/licenses)
