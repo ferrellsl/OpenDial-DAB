@@ -7,9 +7,9 @@
 # Run it on Ubuntu 22.04 (WSL: wsl -d Ubuntu-22.04), so the programs need only glibc 2.35 and run
 # on Ubuntu 22.04+, Debian 12+, Raspberry Pi OS 12+. One-time setup there:
 #   apt-get install cmake ninja-build g++ libfftw3-dev libfaad-dev libgtk-3-dev libpulse-dev \
-#                   libusb-1.0-0-dev g++-aarch64-linux-gnu imagemagick
+#                   libusb-1.0-0-dev libcurl4-openssl-dev g++-aarch64-linux-gnu imagemagick
 # FFTW and FAAD2 are linked statically, mpg123 is welle.io's own, libstdc++/libgcc static: the app
-# needs only GTK 3, libpulse and libusb at run time; the CLI only glibc.
+# needs only GTK 3, libpulse, libusb and libcurl at run time; the CLI only glibc.
 set -euo pipefail
 src=$(cd "$(dirname "$0")/../.." && pwd)
 ver=${1:-$(sed -n 's/^#define APP_VERSION "\(.*\)"/\1/p' "$src/linux/src/main.cpp" | head -1)}

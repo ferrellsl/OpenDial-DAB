@@ -31,8 +31,8 @@ android {
         applicationId = "io.github.ferrellsl.opendialdab"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 5
+        versionName = "0.5"
 
         // 64-bit and 32-bit ARM phones; -Pabi=x86_64 builds for the emulator.
         ndk {
@@ -76,7 +76,14 @@ android {
     }
 }
 
+// Cover art: the live lookup test (CoverArtLiveTest) only runs with -PcoverArtLive.
+tasks.withType<Test>().configureEach {
+    if (project.hasProperty("coverArtLive")) systemProperty("coverart.live", "true")
+}
+
 dependencies {
+    testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")    // the real org.json for CoverArtLookup in unit tests
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)
     implementation(libs.material)

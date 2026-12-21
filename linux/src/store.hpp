@@ -26,6 +26,9 @@ struct Settings {
     std::string lastSource = "usb";   // what Start radio opens: usb, tcp or file
     int winW = 1280, winH = 820;
     bool winMax = false;
+    bool coverArt = false;            // look up missing cover art online (off by default)
+    int coverArtMb = 50;              // cache size limit
+    int coverArtDays = 30;            // keep a cover this long, then look it up again
 
     void load();
     void save() const;

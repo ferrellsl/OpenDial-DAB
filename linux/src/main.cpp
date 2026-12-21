@@ -12,9 +12,12 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
+#include "coverart.hpp"
+#include "dabsong.hpp"
 #include "radio.hpp"
 #include "rtl-sdr.h"
 #include "store.hpp"
@@ -23,7 +26,7 @@
 extern "C" void hidef_log_open(const char *path);
 
 #ifndef APP_VERSION
-#define APP_VERSION "0.4"
+#define APP_VERSION "0.5"
 #endif
 #define APP_ID "io.github.ferrellsl.OpenDialDAB"
 
@@ -93,6 +96,8 @@ struct App {
     bool autoplay = false;                // test hook (--autoplay)
     std::string picKey;
     Pic nowPic;
+    std::string nowPicBytes;              // what nowPic shows (for "Block this picture")
+    dabsong::BlockList blocked;           // pictures the listener blocked
     std::map<std::string, Pic> presetPics;
     bool compact = false;
     bool programsOpen = false;
@@ -388,15 +393,53 @@ const DabService *currentService() {
 }
 std::string serviceName(const DabService &s) { return s.label.empty() ? fmt("%04X", s.sid) : s.label; }
 
+// The slide, unless the song is on and the slide isn't the song's own (then the cover from online,
+// when that is on and found): see engine/cover/dabsong.hpp.
 void updatePicture() {
     unsigned sid = running() ? app.radio->playingSid() : 0;
-    std::string key = fmt("%u/%d/%d/%s", sid, app.snap.slideGen, slides::version(), shownChannel().c_str());
+    const Snapshot &s = app.snap;
+    std::string slide = s.slide;
+    bool songArt = s.slideIsSongArt;
+    if (slide.empty() && sid) { slide = slides::load(shownChannel(), sid); songArt = false; }   // the last one we kept
+    std::string cover;
+    if (sid && dabsong::wantCover(app.cfg.coverArt, s.hasSong, songArt, app.blocked, slide))
+        cover = coverart::picture(s.songArtist, s.songTitle);
+    std::string key = fmt("%u/%d/%d/%s/%d/%d/%d/%d/%d", sid, s.slideGen, slides::version(), shownChannel().c_str(),
+                          s.songSerial, coverart::version(), app.blocked.count(), app.cfg.coverArt ? 1 : 0, (int)cover.size());
     if (key == app.picKey) return;
     app.picKey = key;
-    std::string bytes = app.snap.slide;
-    if (bytes.empty() && sid) bytes = slides::load(shownChannel(), sid);   // the last one we kept
-    if (!sid) bytes.clear();
+    std::string bytes;
+    if (sid) {
+        switch (dabsong::choose(app.cfg.coverArt, s.hasSong, songArt, app.blocked, slide, cover)) {
+        case dabsong::Shown::Cover: bytes = cover; break;
+        case dabsong::Shown::Slide: bytes = slide; break;
+        case dabsong::Shown::None: break;
+        }
+    }
+    if (bytes != app.nowPicBytes && app.radio) {
+        const char *what = bytes.empty() ? "none" : bytes == cover ? "cover art from online" : "the station's slide";
+        app.radio->addLog(fmt("Picture: %s%s", what, s.hasSong ? fmt(" (%s / %s)", s.songArtist.c_str(), s.songTitle.c_str()).c_str() : ""));
+    }
+    app.nowPicBytes = bytes;
     makePic(app.nowPic, bytes, key);
+}
+
+// ------------------------------------------------------------------ cover art online
+
+void showToast(const std::string &t, long long ms = 6000);
+
+std::mutex g_coverLogM;
+std::vector<std::string> g_coverLog;      // from the cover-art thread, to the Details log on the next tick
+void coverLog(const char *line) {
+    std::lock_guard<std::mutex> l(g_coverLogM);
+    if (g_coverLog.size() < 50) g_coverLog.push_back(std::string("Cover art: ") + line);
+}
+void setupCoverArt() {
+    coverart::setCacheDir(stateDir() + "/cover_art");
+    coverart::setLogger(coverLog);
+    coverart::setAppVersion(APP_VERSION);
+    coverart::configure(app.cfg.coverArt, app.cfg.coverArtMb, app.cfg.coverArtDays);
+    app.blocked.load(configDir() + "/blocked_pictures.txt");
 }
 
 bool isFavorite() {
@@ -912,7 +955,7 @@ struct Menu {
 
 // ------------------------------------------------------------------ actions
 
-void showToast(const std::string &t, long long ms = 6000) {
+void showToast(const std::string &t, long long ms) {
     app.toast = t;
     app.toastUntilMs = nowMs() + ms;
 }
@@ -1118,6 +1161,19 @@ void presetMenu(int index) {
     m.popupAtPointer();
 }
 
+void pictureMenu() {
+    if (app.nowPicBytes.empty()) return;
+    Menu m([](int cmd) {
+        if (cmd != 1 || app.nowPicBytes.empty()) return;
+        app.blocked.block(app.nowPicBytes);
+        app.picKey.clear();
+        updatePicture();
+        showToast("Blocked. \xE2\x9A\x99 \xE2\x86\x92 Cover art \xE2\x86\x92 Clear blocked pictures brings it back.");
+    });
+    m.add("Block this picture", 1);
+    m.popupAtPointer();
+}
+
 // Click the display: every Band III channel; the ones a scan found show their ensemble.
 void channelMenu(const R &r) {
     if (running() && app.radio->source() == Radio::FILE) { showToast("A recording plays only what is in it."); return; }
@@ -1184,6 +1240,17 @@ void settingsMenu(const R &r) {
         } else if (cmd >= 400 && cmd < 500) {
             app.cfg.device = cmd - 400;
             startUsb();
+        } else if (cmd >= 600 && cmd < 640) {
+            static const int MBS[] = {20, 50, 100, 250, 500}, DAYS[] = {7, 30, 90, 365};
+            if (cmd == 600) app.cfg.coverArt = !app.cfg.coverArt;
+            else if (cmd >= 610 && cmd < 615) app.cfg.coverArtMb = MBS[cmd - 610];
+            else if (cmd >= 620 && cmd < 624) app.cfg.coverArtDays = DAYS[cmd - 620];
+            else if (cmd == 630) { coverart::clear(); showToast("Cover art cache cleared."); }
+            else if (cmd == 631) { app.blocked.clear(); showToast("Blocked pictures cleared."); }
+            coverart::configure(app.cfg.coverArt, app.cfg.coverArtMb, app.cfg.coverArtDays);
+            if (cmd >= 610 && cmd < 624) coverart::trimSoon();
+            app.picKey.clear();
+            updatePicture();
         }
         app.cfg.save();
     });
@@ -1206,6 +1273,28 @@ void settingsMenu(const R &r) {
     for (int i = 0; i < n; i++) d.add(fmt("%d: %s", i, rtlsdr_get_device_name(i)), 400 + i, true, i == app.cfg.device ? 1 : 0);
     if (n == 0) d.add("No RTL-SDR found", 0, false);
     m.submenu("Receiver", d);
+    // cover art online
+    static const int MBS[] = {20, 50, 100, 250, 500}, DAYS[] = {7, 30, 90, 365};
+    Menu c(*m.onCmd);
+    c.onCmd = m.onCmd;
+    c.add("Look up missing cover art online", 600, true, app.cfg.coverArt ? 1 : 0);
+    c.separator();
+    Menu cm(*m.onCmd);
+    cm.onCmd = m.onCmd;
+    for (int i = 0; i < 5; i++) cm.add(fmt("%d MB", MBS[i]), 610 + i, true, app.cfg.coverArtMb == MBS[i] ? 1 : 0);
+    c.submenu("Cache size limit", cm);
+    Menu cd(*m.onCmd);
+    cd.onCmd = m.onCmd;
+    for (int i = 0; i < 4; i++)
+        cd.add(DAYS[i] == 365 ? std::string("1 year") : fmt("%d days", DAYS[i]), 620 + i, true, app.cfg.coverArtDays == DAYS[i] ? 1 : 0);
+    c.submenu("Keep covers for", cd);
+    auto use = coverart::usage();
+    c.add(fmt("Clear cover art cache now (%d, %.1f MB)", use.second, use.first / 1048576.0), 630);
+    c.add(fmt("Clear blocked pictures (%d)", app.blocked.count()), 631, app.blocked.count() > 0);
+    c.separator();
+    c.add("Online: only artist and title go to iTunes / MusicBrainz", 0, false);
+    c.add("Right-click a picture to block it", 0, false);
+    m.submenu("Cover art", c);
     m.separator();
     m.add("About OpenDial-DAB", 5);
     m.popupUnder(rect(r.left - 160, r.top, r.right, r.bottom));
@@ -1274,6 +1363,14 @@ void click(const Hit &h, float x) {
 gboolean onTick(gpointer) {
     if (!app.radio) return G_SOURCE_CONTINUE;
     app.radio->tick();
+    {
+        std::vector<std::string> lines;
+        {
+            std::lock_guard<std::mutex> l(g_coverLogM);
+            lines.swap(g_coverLog);
+        }
+        for (auto &line : lines) app.radio->addLog(line);
+    }
     app.snap = app.radio->snapshot();
     app.log = app.radio->log();
     bool ended = false;
@@ -1381,6 +1478,7 @@ gboolean onPress(GtkWidget *, GdkEventButton *e, gpointer) {
     if (e->type != GDK_BUTTON_PRESS) return TRUE;
     if (e->button == 3) {
         if (h && h->id == H_PRESET) presetMenu(h->arg);
+        else if (h && h->id == H_NOW_IMAGE) pictureMenu();
         redraw();
         return TRUE;
     }
@@ -1541,6 +1639,7 @@ void onActivate(GtkApplication *gapp, gpointer) {
     g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", TRUE, nullptr);
     loadFonts();
     app.cfg.load();
+    setupCoverArt();
     app.channels = dab::bandIII();
 
     app.win = gtk_application_window_new(gapp);
@@ -1601,6 +1700,7 @@ int main(int argc, char **argv) {
         std::string a = argv[i];
         if (a == "--autoplay") app.autoplay = true;
         else if (a == "--iqfile" && i + 1 < argc) app.argFile = argv[++i];
+        else if (a == "--logfile" && i + 1 < argc) Radio::setLogFile(argv[++i]);
         else if (a == "--rtltcp" && i + 1 < argc) app.argTcp = argv[++i];
         else if (a == "--channel" && i + 1 < argc) app.argChannel = argv[++i];
         else if (a == "--snapshot" && i + 2 < argc) {
@@ -1624,6 +1724,7 @@ int main(int argc, char **argv) {
     g_signal_connect(app.gapp, "activate", G_CALLBACK(onActivate), nullptr);
     char *args[] = {argv[0], nullptr};
     int status = g_application_run(G_APPLICATION(app.gapp), 1, args);
+    coverart::shutdown();
     if (app.radio) app.radio->stop();
     app.radio.reset();
     app.nowPic.reset();

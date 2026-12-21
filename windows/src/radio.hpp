@@ -13,6 +13,7 @@
 #include <vector>
 #include "audio.hpp"
 #include "dab_engine.hpp"
+#include "dabsong.hpp"
 
 struct DabService {
     unsigned sid = 0;
@@ -30,6 +31,11 @@ struct Snapshot {
     std::string dls;
     std::string slide;                 // the newest slide's bytes (JPEG/PNG), "" = none yet
     int slideGen = 0;
+    // cover art online: the song from the DLS / DL Plus, and whether the slide is the song's own
+    bool hasSong = false;
+    std::string songArtist, songTitle;
+    int songSerial = 0;
+    bool slideIsSongArt = false;
     long long frameErrors = 0, aacErrors = 0, rsCorrected = 0, rsUncorrected = 0;
     long long lastErrorMs = 0;
     std::string audioMode;
@@ -79,6 +85,7 @@ public:
     Snapshot snapshot() const;
     std::vector<std::string> log() const;
     void addLog(const std::string &line);
+    static void setLogFile(const std::wstring &path);   // test hook
 
 private:
     // dab::Listener (decoder threads)
@@ -86,6 +93,7 @@ private:
     void onSnr(float) override;
     void onAudio(const int16_t *pcm, size_t samples, int rate, const std::string &mode) override;
     void onDls(const std::string &) override;
+    void onDlPlus(const std::string &artist, const std::string &title, bool running) override;
     void onSlide(const dab::Slide &) override;
     void onErrors(int frame, int aac, bool rsUncorrected, int rsCorrected) override;
     void onMessage(bool error, const std::string &) override;
@@ -107,6 +115,8 @@ private:
 
     mutable std::mutex m_;
     Snapshot snap_;
+    dabsong::Tracker song_;
+    dabsong::SlideJudge judge_;
     std::string message_, sourceName_, sourceDesc_, channel_;
     std::vector<int> gainSteps_;
     int gainIndex_ = -1;

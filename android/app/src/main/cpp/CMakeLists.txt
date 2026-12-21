@@ -39,7 +39,7 @@ add_library(welle_backend STATIC
     ${W}/src/backend/ensemble_wait.cpp ${W}/src/backend/dab-audio.cpp ${W}/src/backend/decoder_adapter.cpp
     ${W}/src/backend/dab_decoder.cpp ${W}/src/backend/mp2_scf_crc.cpp ${W}/src/backend/dabplus_decoder.cpp
     ${W}/src/backend/charsets.cpp ${W}/src/backend/dab-constants.cpp ${W}/src/backend/mot_manager.cpp
-    ${W}/src/backend/mot-carousel.cpp ${W}/src/backend/packet-decoder.cpp ${W}/src/backend/pad_decoder.cpp
+    ${W}/src/backend/mot-carousel.cpp ${W}/src/backend/packet-decoder.cpp ${ROOT}/engine/welle_dlplus/pad_decoder.cpp
     ${W}/src/backend/spi-decoder.cpp ${W}/src/backend/eep-protection.cpp ${W}/src/backend/fib-processor.cpp
     ${W}/src/backend/fic-handler.cpp ${W}/src/backend/msc-handler.cpp ${W}/src/backend/freq-interleaver.cpp
     ${W}/src/backend/ofdm-decoder.cpp ${W}/src/backend/ofdm-processor.cpp ${W}/src/backend/coarse-frequency.cpp
@@ -56,8 +56,8 @@ target_include_directories(welle_backend PUBLIC
 target_link_libraries(welle_backend PUBLIC welle_faad welle_mpg123)
 
 # ---- the engine (shared with the Windows/Linux build) and the JNI layer ----
-add_library(opendialdab SHARED ${ROOT}/engine/dab_engine.cpp native-lib.cpp)
+add_library(opendialdab SHARED ${ROOT}/engine/dab_engine.cpp ${ROOT}/engine/cover/dabsong.cpp native-lib.cpp)
 set_target_properties(opendialdab PROPERTIES CXX_STANDARD 17)
-target_include_directories(opendialdab PRIVATE ${ROOT}/engine ${ROOT}/engine/iq)
+target_include_directories(opendialdab PRIVATE ${ROOT}/engine ${ROOT}/engine/iq ${ROOT}/engine/cover)
 target_link_libraries(opendialdab welle_backend rtlsdr usb-1.0 log android)
 target_link_options(opendialdab PRIVATE "-Wl,-z,max-page-size=16384")   # 16 KB pages (Android 15+)

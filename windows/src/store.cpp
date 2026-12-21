@@ -31,6 +31,9 @@ void Settings::load() {
         else if (k == "winW") winW = n;
         else if (k == "winH") winH = n;
         else if (k == "winMax") winMax = n != 0;
+        else if (k == "coverArt") coverArt = n != 0;
+        else if (k == "coverArtMb") coverArtMb = n > 0 ? n : 50;
+        else if (k == "coverArtDays") coverArtDays = n > 0 ? n : 30;
         else if (k == "found") {
             auto p = split(v, '\t');
             found.push_back({p[0], p.size() > 1 ? p[1] : ""});
@@ -54,6 +57,7 @@ void Settings::save() const {
              detailsOpen ? 1 : 0);
     s += "lastFile=" + narrow(lastFile) + "\n";
     s += fmt("winX=%d\nwinY=%d\nwinW=%d\nwinH=%d\nwinMax=%d\n", winX, winY, winW, winH, winMax ? 1 : 0);
+    s += fmt("coverArt=%d\ncoverArtMb=%d\ncoverArtDays=%d\n", coverArt ? 1 : 0, coverArtMb, coverArtDays);
     for (auto &f : found) s += "found=" + f.first + "\t" + f.second + "\n";
     for (auto &p : presets) s += fmt("preset=%s\t%u\t%s\t%s\n", p.channel.c_str(), p.sid, p.label.c_str(), p.shortLabel.c_str());
     writeFile(settingsPath(), s);

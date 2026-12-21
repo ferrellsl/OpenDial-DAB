@@ -6,7 +6,8 @@ fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 
 ![OpenDial-DAB for Windows playing a DAB+ service](docs/screenshots/windows.png)
 
-> **Early days (0.4).** Four things to try:
+> **Early days (0.5).** Four things to try (and, new in 0.5, optional cover art online, off by
+> default: see below):
 > - a **Windows app** (64- and 32-bit) with OpenDial's look, for an RTL-SDR on USB or an IQ
 >   recording;
 > - a **Linux app** (x86_64, `.deb` or `.tar.gz`) with the same look, for an RTL-SDR on USB, an
@@ -29,8 +30,8 @@ fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 
 ## Windows app
 
-From the Releases page download `OpenDial-DAB-Windows-0.3.zip` (64-bit) or
-`OpenDial-DAB-Windows-0.3-x86.zip` (32-bit), unzip it anywhere and run `OpenDial-DAB.exe`
+From the Releases page download `OpenDial-DAB-Windows-0.5.zip` (64-bit) or
+`OpenDial-DAB-Windows-0.5-x86.zip` (32-bit), unzip it anywhere and run `OpenDial-DAB.exe`
 (Windows 10 or 11; keep the `data` folder next to it). The window works like the Android app:
 
 - **❮ ❯** (or the arrow keys, or the mouse wheel on the display) step through the channels the
@@ -58,10 +59,10 @@ has only been tested with recordings. Please report how it does on the air.
 The same window as on Windows (GTK 3), for 64-bit x86 Linux with glibc 2.35 or later: Ubuntu
 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+. From the Releases page:
 
-- **`opendial-dab_0.4_amd64.deb`** (Ubuntu, Debian, Mint): `sudo apt install ./opendial-dab_0.4_amd64.deb`.
+- **`opendial-dab_0.5_amd64.deb`** (Ubuntu, Debian, Mint): `sudo apt install ./opendial-dab_0.5_amd64.deb`.
   It adds OpenDial-DAB to the menu (Sound & Video), `opendial-dab-cli` to the PATH and a udev
   rule so you can open the RTL-SDR without root. Replug the dongle after installing.
-- **`OpenDial-DAB-0.4-linux-x86_64.tar.gz`** (any distribution): unpack it and run
+- **`OpenDial-DAB-0.5-linux-x86_64.tar.gz`** (any distribution): unpack it and run
   `./install.sh` (for you, no root: `~/.local/opt/opendial-dab` and a menu entry), then once
   `sudo ./install.sh --udev` for the USB dongle. `sudo ./install.sh --system` installs for
   everyone, `--uninstall` removes it. Or just run `./opendial-dab` from the folder.
@@ -78,8 +79,8 @@ does on the air.
 
 ## Android app
 
-From the Releases page install `OpenDial-DAB-0.2.apk` (64-bit ARM phones and tablets) or
-`OpenDial-DAB-0.2-32bit.apk` (32-bit ARM, e.g. many car head units). Android 8 or newer. Then:
+From the Releases page install `OpenDial-DAB-0.5.apk` (64-bit ARM phones and tablets) or
+`OpenDial-DAB-0.5-32bit.apk` (32-bit ARM, e.g. many car head units). Android 8 or newer. Then:
 
 1. Plug the RTL-SDR in with a USB OTG adapter and allow access. The first time, the app scans
    all of Band III (5A-13F, about a minute).
@@ -93,13 +94,34 @@ From the Releases page install `OpenDial-DAB-0.2.apk` (64-bit ARM phones and tab
 makes; `12B` in the file name tells the app the channel) and Gain (starts at about 30 dB; or
 Auto).
 
-Known limits of 0.2: audio stops when you leave the app (no background playback yet), no
+Known limits of 0.5: audio stops when you leave the app (no background playback yet), no
 rtl_tcp yet. The USB dongle code is OpenDial's (proven with HD Radio), but this app has only
 been tested with recordings, since there is no DAB in the US. Please report how it does.
 
+## Cover art online (optional, off by default)
+
+For **stations that don't send song art in their slideshow** (no slides, or only their logo or
+ads), the Windows, Linux and Android apps can look up the song's cover online. It is **off by
+default**: turn it on in **⚙ → Cover art → Look up missing cover art online** (Android: **⚙ →
+Cover art…**).
+
+- **Which song:** the DL Plus artist/title tags when the station sends them; otherwise the DLS
+  text, when it reads like "Artist - Title" or "Title by Artist" (lines with a web address, a
+  phone number or an e-mail address are skipped).
+- **The station's own art wins:** a slide counts as the song's picture when it first arrived
+  during the current song and was never seen with another song or between songs. The station's
+  repeating logo and ads don't count, so for those the cover is looked up.
+- **Privacy:** only the artist and title go to the iTunes Search API, then MusicBrainz and the
+  Cover Art Archive. Nothing about you, your location or the station is sent, and nothing is
+  sent while the setting is off.
+- **Cache:** covers are kept on the device (default limit 50 MB, the least recently shown go
+  first; each is kept 30 days, then looked up again). The same menu has *Clear cover art cache
+  now*. A wrong cover or an ad slide: right-click it (Android: long-press) → **Block this
+  picture**; *Clear blocked pictures* brings them back.
+
 ## Command-line decoder: try it with your own DAB station
 
-Downloads: `OpenDial-DAB-CLI-0.4-linux-x86_64.tar.gz` and `OpenDial-DAB-CLI-0.4-linux-arm64.tar.gz`
+Downloads: `OpenDial-DAB-CLI-0.5-linux-x86_64.tar.gz` and `OpenDial-DAB-CLI-0.5-linux-arm64.tar.gz`
 (Raspberry Pi 3/4/5 with a 64-bit OS, Raspberry Pi OS 12 "bookworm" or later) need nothing but
 glibc 2.35+; the Linux app's packages include it too. On Windows, `opendial-dab-cli.exe` comes in
 the Windows app's zip.
@@ -180,7 +202,7 @@ the PATH, and add `-DOPENDIAL_BUNDLED_LIBS=ON` (MSYS2 no longer has 32-bit FAAD2
 welle.io's bundled FAAD2 and KISS FFT are used).
 
 **Linux:** the same, with `cmake ninja-build g++ libfftw3-dev libfaad-dev libmpg123-dev` for the
-command-line decoder, plus `libgtk-3-dev libpulse-dev libusb-1.0-0-dev` for the app
+command-line decoder, plus `libgtk-3-dev libpulse-dev libusb-1.0-0-dev libcurl4-openssl-dev` for the app
 (`build/opendial-dab`, with its `build/data` folder; `-DOPENDIAL_LINUX_GUI=OFF` builds the CLI
 alone). Ubuntu 22.04 or later. `linux/packaging/package.sh` builds the release packages
 (`.deb`, `.tar.gz`, and the CLI for x86_64 and arm64) into `dist/<version>`; the comment at its
@@ -197,6 +219,9 @@ librtlsdr (RTL-SDR Blog fork with `rtlsdr_open_fd`) come from OpenDial, in
 `tools/testsignal/make_ensemble.sh` builds a two-service ensemble (DAB+ with DLS and slideshow,
 plus DAB MP2) and modulates it into an RTL-SDR-format recording, using ODR-AudioEnc,
 ODR-PadEnc, ODR-DabMux and ODR-DabMod (see the script for setup; runs on Linux or WSL).
+`tools/testsignal/make_coverart_ensemble.sh` makes the cover-art test: four "songs" with DL Plus
+tags, the station logo repeated, and one slide only the third song sends (`opendial-dab-cli`
+prints the DL Plus tags it decodes).
 
 ## License
 

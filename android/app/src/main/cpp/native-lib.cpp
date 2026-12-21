@@ -8,12 +8,14 @@
 #include <android/log.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <unistd.h>
 
 #include "dab_engine.hpp"
+#include "dabsong.hpp"
 #include "iqsource_file.hpp"
 #include "iqsource_usb.hpp"
 
@@ -92,13 +94,51 @@ struct JniListener : dab::Listener {
         auto e = tEnv.get();
         e->CallStaticVoidMethod(gCls, mErrors, jint(frame), jint(aac), jboolean(rsUncorrected), jint(rsCorrected));
     }
+    // cover art online: which song is on (DL Plus, else the DLS) and whether the newest slide is the
+    // song's own (engine/cover/dabsong.hpp); the app asks with songState()
+    std::mutex songM;
+    dabsong::Tracker song;
+    dabsong::SlideJudge judge;
+    std::string lastSlide;
+    void resetSong() {
+        std::lock_guard<std::mutex> l(songM);
+        song.reset();
+        judge.reset();
+        lastSlide.clear();
+    }
+    static long long nowMs() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
+    void onDlPlus(const std::string &artist, const std::string &title, bool running) override {
+        bool changed;
+        {
+            std::lock_guard<std::mutex> l(songM);
+            changed = song.onDlPlus(artist, title, running, nowMs());
+        }
+        if (changed) {
+            auto e = tEnv.get();
+            jstring s = str(e, safeUtf8(running && !artist.empty() && !title.empty() ? "DL Plus: " + artist + " / " + title
+                                                                                      : std::string("DL Plus: no song now")));
+            e->CallStaticVoidMethod(gCls, mMessage, jboolean(false), s);
+            e->DeleteLocalRef(s);
+        }
+    }
     void onDls(const std::string &t) override {
+        {
+            std::lock_guard<std::mutex> l(songM);
+            song.onDls(t, nowMs());
+        }
         auto e = tEnv.get();
         jstring s = str(e, safeUtf8(t));
         e->CallStaticVoidMethod(gCls, mDls, s);
         e->DeleteLocalRef(s);
     }
     void onSlide(const dab::Slide &sl) override {
+        {
+            std::lock_guard<std::mutex> l(songM);
+            lastSlide.assign(sl.data.begin(), sl.data.end());
+            judge.onSlide(lastSlide, song.serial(), song.hasSong());
+        }
         auto e = tEnv.get();
         jbyteArray a = e->NewByteArray(jsize(sl.data.size()));
         e->SetByteArrayRegion(a, 0, jsize(sl.data.size()), reinterpret_cast<const jbyte *>(sl.data.data()));
@@ -206,7 +246,32 @@ JNIEXPORT jstring JNICALL FN(ensemble)(JNIEnv *e, jobject) {
     return str(e, safeUtf8(engine().ensembleLabel()) + "\t" + std::to_string(engine().ensembleId()));
 }
 
-JNIEXPORT jboolean JNICALL FN(play)(JNIEnv *, jobject, jint sid) { return engine().play(uint32_t(sid)); }
+JNIEXPORT jboolean JNICALL FN(play)(JNIEnv *, jobject, jint sid) {
+    gListener.resetSong();
+    return engine().play(uint32_t(sid));
+}
+
+// Cover art online: {has song "1"/"0", artist, title, serial, newest slide is the song's own "1"/"0"}.
+JNIEXPORT jobjectArray JNICALL FN(songState)(JNIEnv *e, jobject) {
+    std::string v[5];
+    {
+        std::lock_guard<std::mutex> l(gListener.songM);
+        gListener.song.tick(JniListener::nowMs());
+        const auto &s = gListener.song;
+        v[0] = s.hasSong() ? "1" : "0";
+        v[1] = safeUtf8(s.song().artist);
+        v[2] = safeUtf8(s.song().title);
+        v[3] = std::to_string(s.serial());
+        v[4] = gListener.judge.isSongArt(gListener.lastSlide, s.serial(), s.hasSong()) ? "1" : "0";
+    }
+    jobjectArray arr = e->NewObjectArray(5, e->FindClass("java/lang/String"), nullptr);
+    for (int i = 0; i < 5; i++) {
+        jstring js = str(e, v[i]);
+        e->SetObjectArrayElement(arr, i, js);
+        e->DeleteLocalRef(js);
+    }
+    return arr;
+}
 
 JNIEXPORT jintArray JNICALL FN(gainSteps)(JNIEnv *e, jobject) {
     auto steps = engine().gainSteps();
@@ -217,7 +282,11 @@ JNIEXPORT jintArray JNICALL FN(gainSteps)(JNIEnv *e, jobject) {
 
 JNIEXPORT void JNICALL FN(setGain)(JNIEnv *, jobject, jint tenths, jboolean agc) { engine().setGain(tenths, agc); }
 
-JNIEXPORT void JNICALL FN(close)(JNIEnv *, jobject) { gStopScan = true; if (gEngine) gEngine->close(); }
+JNIEXPORT void JNICALL FN(close)(JNIEnv *, jobject) {
+    gStopScan = true;
+    if (gEngine) gEngine->close();
+    gListener.resetSong();
+}
 
 // Band III: "5A<TAB>174928000" ...
 JNIEXPORT jobjectArray JNICALL FN(channels)(JNIEnv *e, jobject) {

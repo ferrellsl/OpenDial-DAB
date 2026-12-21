@@ -128,6 +128,15 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
     private var lastErrorAt = 0L
     private var dls = ""
     private var slide: Bitmap? = null
+    private var slideBytes: ByteArray? = null    // what [slide] was made from
+    private var slideLive = false                // received now (not the one kept from last time)
+
+    // cover art online
+    private lateinit var blocked: BlockList
+    private var coverBytes: ByteArray? = null
+    private var coverBmp: Bitmap? = null
+    private var shownBytes: ByteArray? = null    // what the picture shows (for "Block this picture")
+    private var shownWhat = ""
 
     private var detailsOpen = false
     private var debugOpen = false
@@ -177,6 +186,9 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
 
         keepClearOfSystemBars()
         DabNative.listener = this
+        blocked = BlockList(File(filesDir, "blocked_pictures.txt"))
+        CoverArt.log = { line -> ui.post { addLog("Cover art: $line") } }
+        nowImage.setOnLongClickListener { blockPicture() }
 
         for (line in DabNative.channels()) {
             val p = line.split('\t')
@@ -496,6 +508,8 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         playingSid = 0
         dls = ""
         slide = null
+        slideBytes = null
+        slideLive = false
         frameErrors = 0; aacErrors = 0; rsCorrected = 0; rsUncorrected = 0; lastErrorAt = 0
         DabNative.audioMode = ""
         DabNative.stopAudio()
@@ -545,9 +559,11 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         m.menu.add(0, 2, 1, R.string.menu_usb)
         m.menu.add(0, 3, 2, R.string.menu_file)
         m.menu.add(0, 4, 3, R.string.menu_gain).isEnabled = gainSteps.isNotEmpty()
-        m.menu.add(0, 5, 4, R.string.menu_about)
+        m.menu.add(0, 6, 4, R.string.menu_cover)
+        m.menu.add(0, 5, 5, R.string.menu_about)
         m.setOnMenuItemClickListener {
             when (it.itemId) {
+                6 -> showCoverArtDialog()
                 1 -> scan()
                 2 -> { paused = false; connectUsb() }
                 3 -> { paused = false; pickFile.launch(arrayOf("*/*")) }
@@ -718,7 +734,9 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         playingSid = s.sid
         pendingSid = 0
         dls = ""
-        slide = loadLogo(channel, s.sid)
+        slideBytes = runCatching { logoFile(channel, s.sid).takeIf { it.exists() }?.readBytes() }.getOrNull()
+        slide = slideBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        slideLive = false
         frameErrors = 0; aacErrors = 0; rsCorrected = 0; rsUncorrected = 0; lastErrorAt = 0
         DabNative.audioMode = ""
         DabNative.stopAudio()
@@ -837,6 +855,97 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         }
     }
 
+    // ------------------------------------------------------------------ cover art online
+
+    /**
+     * The slide, unless a song is on and the slide isn't the song's own: then the cover from
+     * online, when that is on and found. The rules are in engine/cover/dabsong.hpp (the native
+     * side tracks the song and the slides); blocked pictures are never shown.
+     */
+    private fun picture(running: Boolean): Bitmap? {
+        if (!running || playingSid == 0) { shownBytes = null; return null }
+        val st = DabNative.songState()
+        val hasSong = st[0] == "1"
+        val songArt = slideLive && st[4] == "1"
+        val slideOk = slideBytes != null && slide != null && !blocked.isBlocked(slideBytes)
+        val want = CoverArtPrefs.online(this) && hasSong && !(slideOk && songArt)
+        val cover = if (want) CoverArt.picture(this, st[1], st[2])?.takeIf { !blocked.isBlocked(it) } else null
+        if (cover !== coverBytes) {
+            coverBytes = cover
+            coverBmp = cover?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        }
+        val (bmp, bytes, what) = when {
+            cover != null && coverBmp != null -> Triple(coverBmp, cover, "cover art from online")
+            slideOk -> Triple(slide, slideBytes, "the station's slide")
+            else -> Triple(null, null, "none")
+        }
+        val desc = if (hasSong) "$what (${st[1]} / ${st[2]})" else what
+        if (desc != shownWhat) { shownWhat = desc; addLog("Picture: $desc") }
+        shownBytes = bytes
+        return bmp
+    }
+
+    private fun blockPicture(): Boolean {
+        val b = shownBytes ?: return false
+        val m = PopupMenu(this, nowImage)
+        m.menu.add(0, 1, 0, R.string.block_picture)
+        m.setOnMenuItemClickListener {
+            blocked.block(b)
+            toast(getString(R.string.blocked_toast))
+            refreshScreen()
+            true
+        }
+        m.show()
+        return true
+    }
+
+    private fun showCoverArtDialog() {
+        val pad = dpToPx(20)
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad / 2, pad, 0) }
+        val on = CheckBox(this).apply { setText(R.string.cover_online); isChecked = CoverArtPrefs.online(this@MainActivity) }
+        val note = TextView(this).apply { setText(R.string.cover_note); setPadding(0, 0, 0, pad / 2) }
+        fun spinnerOf(labels: List<String>, sel: Int) = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
+            setSelection(sel)
+        }
+        val mbs = CoverArtPrefs.SIZES_MB
+        val days = CoverArtPrefs.DAYS
+        val sizeSpin = spinnerOf(mbs.map { "$it MB" }, mbs.indexOf(CoverArtPrefs.cacheMb(this).toInt()).coerceAtLeast(0))
+        val daySpin = spinnerOf(days.map { if (it == 365) "1 year" else "$it days" },
+                                days.indexOf(CoverArtPrefs.maxDays(this).toInt()).coerceAtLeast(0))
+        val usage = TextView(this)
+        fun showUsage() {
+            val (bytes, n) = CoverArt.usage(this)
+            usage.text = getString(R.string.cover_usage, n, bytes / 1048576.0, blocked.count)
+        }
+        val clear = android.widget.Button(this).apply {
+            setText(R.string.cover_clear)
+            setOnClickListener { CoverArt.clear(this@MainActivity); showUsage(); toast(getString(R.string.cover_cleared)) }
+        }
+        val unblock = android.widget.Button(this).apply {
+            setText(R.string.cover_unblock)
+            setOnClickListener { blocked.clear(); showUsage(); refreshScreen() }
+        }
+        fun label(id: Int) = TextView(this).apply { setText(id); setPadding(0, pad / 2, 0, 0) }
+        box.addView(on); box.addView(note)
+        box.addView(label(R.string.cover_size)); box.addView(sizeSpin)
+        box.addView(label(R.string.cover_days)); box.addView(daySpin)
+        box.addView(usage); box.addView(clear); box.addView(unblock)
+        showUsage()
+        AlertDialog.Builder(this).setTitle(R.string.cover_title).setView(android.widget.ScrollView(this).apply { addView(box) })
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                val oldMb = CoverArtPrefs.cacheMb(this).toInt()
+                val oldDays = CoverArtPrefs.maxDays(this).toInt()
+                CoverArtPrefs.setOnline(this, on.isChecked)
+                CoverArtPrefs.setCacheMb(this, mbs[sizeSpin.selectedItemPosition])
+                CoverArtPrefs.setMaxDays(this, days[daySpin.selectedItemPosition])
+                if (oldMb != mbs[sizeSpin.selectedItemPosition] || oldDays != days[daySpin.selectedItemPosition])
+                    CoverArt.trimSoon(this)
+                refreshScreen()
+            }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
+
     // ------------------------------------------------------------------ the screen
 
     private fun refreshScreen() {
@@ -850,8 +959,8 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         updateProgramButtons()
         updatePresets()
 
-        // The slideshow (or the last one we kept for this service)
-        val pic = slide
+        // The slideshow (or the last one we kept for this service), or the song's cover from online
+        val pic = picture(running)
         nowImage.setImageBitmap(pic)
         nowImage.visibility = if (pic != null) View.VISIBLE else View.GONE
 
@@ -1025,6 +1134,8 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
         ui.post {
             if (playingSid == 0) return@post
             slide = bmp
+            slideBytes = data
+            slideLive = true
             saveLogo(channel, playingSid, data)
             refreshScreen()
         }
@@ -1047,6 +1158,7 @@ class MainActivity : AppCompatActivity(), DabNative.Listener {
     private fun addLog(line: String) {
         val t = String.format(Locale.US, "%tT", System.currentTimeMillis())
         log.addLast("$t  $line")
+        android.util.Log.i("OpenDialDAB", line)
         while (log.size > 200) log.removeFirst()
         if (debugOpen) debugText.text = log.joinToString("\n")
     }
