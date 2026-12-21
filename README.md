@@ -4,7 +4,7 @@ DAB/DAB+ radio for RTL-SDR, the DAB sibling of [OpenDial](https://github.com/fer
 (HD Radio). It is built on [welle.io](https://github.com/AlbrechtL/welle.io)'s DAB backend,
 fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 
-![OpenDial-DAB for Windows playing a DAB+ service](docs/screenshots/windows.png)
+![OpenDial-DAB for Windows playing KLASSIK RADIO, with its slideshow image, from a real German DAB+ recording](docs/screenshots/windows.png)
 
 > **Early days (0.5.1).** Four things to try (and, new in 0.5, optional cover art online, off by
 > default: see below):
