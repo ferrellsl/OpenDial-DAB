@@ -59,6 +59,9 @@ std::string Radio::sourceDescription() const { std::lock_guard<std::mutex> l(m_)
 std::string Radio::channel() const { std::lock_guard<std::mutex> l(m_); return channel_; }
 std::vector<int> Radio::gainSteps() const { std::lock_guard<std::mutex> l(m_); return gainSteps_; }
 
+static std::wstring g_logFile;              // test hook --logfile: the Details log, also to a file
+void Radio::setLogFile(const std::wstring &path) { g_logFile = path; }
+
 void Radio::addLog(const std::string &line) {
     std::lock_guard<std::mutex> l(m_);
     log_.push_back(fmt("%s  ", [] {
@@ -68,6 +71,16 @@ void Radio::addLog(const std::string &line) {
         snprintf(b, sizeof b, "%02d:%02d:%02d", t.wHour, t.wMinute, t.wSecond);
         return b;
     }()) + line);
+    if (!g_logFile.empty()) {
+        HANDLE h = CreateFileW(g_logFile.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            std::string out = log_.back() + "\r\n";
+            DWORD n = 0;
+            WriteFile(h, out.data(), (DWORD)out.size(), &n, nullptr);
+            CloseHandle(h);
+        }
+    }
     while (log_.size() > 200) log_.pop_front();
 }
 std::vector<std::string> Radio::log() const {
@@ -77,7 +90,13 @@ std::vector<std::string> Radio::log() const {
 
 Snapshot Radio::snapshot() const {
     std::lock_guard<std::mutex> l(m_);
-    return snap_;
+    Snapshot s = snap_;
+    s.hasSong = song_.hasSong();
+    s.songArtist = song_.song().artist;
+    s.songTitle = song_.song().title;
+    s.songSerial = song_.serial();
+    s.slideIsSongArt = judge_.isSongArt(snap_.slide, song_.serial(), song_.hasSong());
+    return s;
 }
 
 void Radio::resetPlaying() {
@@ -85,6 +104,8 @@ void Radio::resetPlaying() {
     Snapshot fresh;
     fresh.services = {};
     snap_ = fresh;
+    song_.reset();
+    judge_.reset();
     playingSid_ = 0;
     player_.clear();
 }
@@ -262,6 +283,8 @@ void Radio::play(unsigned sid) {
         std::lock_guard<std::mutex> l(m_);
         snap_.dls.clear();
         snap_.slide.clear();
+        song_.reset();
+        judge_.reset();
         snap_.frameErrors = snap_.aacErrors = snap_.rsCorrected = snap_.rsUncorrected = 0;
         snap_.lastErrorMs = 0;
         snap_.audioMode.clear();
@@ -295,6 +318,10 @@ std::string Radio::gainText() const {
 
 // The service list keeps arriving with the FIC: read it on the worker every 0.7 s.
 void Radio::tick() {
+    {
+        std::lock_guard<std::mutex> l(m_);
+        song_.tick(nowMs());
+    }
     if (!on() || scanning_ || pollBusy_) return;
     long long now = nowMs();
     if (now < nextPollMs_) return;
@@ -349,7 +376,21 @@ void Radio::onAudio(const int16_t *pcm, size_t n, int rate, const std::string &m
     if (closing_ || playingSid_ == 0) return;
     player_.push(pcm, n, rate);
 }
-void Radio::onDls(const std::string &t) { std::lock_guard<std::mutex> l(m_); snap_.dls = trim(t); }
+void Radio::onDls(const std::string &t) {
+    std::lock_guard<std::mutex> l(m_);
+    snap_.dls = trim(t);
+    song_.onDls(snap_.dls, nowMs());
+}
+void Radio::onDlPlus(const std::string &artist, const std::string &title, bool running) {
+    bool changed;
+    {
+        std::lock_guard<std::mutex> l(m_);
+        changed = song_.onDlPlus(artist, title, running, nowMs());
+    }
+    if (changed)
+        addLog(running && !artist.empty() && !title.empty() ? fmt("DL Plus: %s / %s", artist.c_str(), title.c_str())
+                                                            : std::string("DL Plus: no song now"));
+}
 void Radio::onSlide(const dab::Slide &s) {
     std::string bytes(s.data.begin(), s.data.end());
     unsigned sid = playingSid_;
@@ -359,6 +400,7 @@ void Radio::onSlide(const dab::Slide &s) {
         if (sid == 0) return;
         snap_.slide = bytes;
         snap_.slideGen++;
+        judge_.onSlide(bytes, song_.serial(), song_.hasSong());
         ch = channel_;
     }
     slides::save(ch, sid, bytes);

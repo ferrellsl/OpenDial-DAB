@@ -1,6 +1,7 @@
 // dab_engine.cpp - see dab_engine.hpp.
 #include "dab_engine.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <thread>
 
@@ -30,8 +31,28 @@ std::vector<Channel> bandIII() {
     return out;
 }
 
-Engine::Engine(Listener &listener) : l_(listener) {}
-Engine::~Engine() { close(); }
+// DL Plus comes from our patched pad_decoder.cpp through a plain global hook (welle.io has no
+// callback for it). One engine is live at a time in all our apps, so the newest one gets it.
+}   // namespace dab
+extern void (*opendial_dlplus_hook)(const std::string &artist, const std::string &title, bool running);
+namespace dab {
+static std::atomic<Engine *> g_dlplusEngine{nullptr};
+static void dlplusForward(const std::string &artist, const std::string &title, bool running) {
+    if (Engine *e = g_dlplusEngine.load()) e->forwardDlPlus(artist, title, running);
+}
+
+Engine::Engine(Listener &listener) : l_(listener) {
+    g_dlplusEngine = this;
+    opendial_dlplus_hook = dlplusForward;
+}
+Engine::~Engine() {
+    close();
+    Engine *me = this;
+    g_dlplusEngine.compare_exchange_strong(me, nullptr);
+}
+void Engine::forwardDlPlus(const std::string &artist, const std::string &title, bool running) {
+    l_.onDlPlus(artist, title, running);
+}
 
 bool Engine::open(std::unique_ptr<iq::Source> src, bool lossless) {
     close();

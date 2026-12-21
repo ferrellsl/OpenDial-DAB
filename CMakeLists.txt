@@ -76,7 +76,7 @@ add_library(welle_backend STATIC
     ${W}/backend/ensemble_wait.cpp ${W}/backend/dab-audio.cpp ${W}/backend/decoder_adapter.cpp
     ${W}/backend/dab_decoder.cpp ${W}/backend/mp2_scf_crc.cpp ${W}/backend/dabplus_decoder.cpp
     ${W}/backend/charsets.cpp ${W}/backend/dab-constants.cpp ${W}/backend/mot_manager.cpp
-    ${W}/backend/mot-carousel.cpp ${W}/backend/packet-decoder.cpp ${W}/backend/pad_decoder.cpp
+    ${W}/backend/mot-carousel.cpp ${W}/backend/packet-decoder.cpp ${CMAKE_CURRENT_SOURCE_DIR}/engine/welle_dlplus/pad_decoder.cpp
     ${W}/backend/spi-decoder.cpp ${W}/backend/eep-protection.cpp ${W}/backend/fib-processor.cpp
     ${W}/backend/fic-handler.cpp ${W}/backend/msc-handler.cpp ${W}/backend/freq-interleaver.cpp
     ${W}/backend/ofdm-decoder.cpp ${W}/backend/ofdm-processor.cpp ${W}/backend/coarse-frequency.cpp
@@ -100,6 +100,36 @@ add_library(dabengine STATIC engine/dab_engine.cpp)
 set_target_properties(dabengine PROPERTIES CXX_STANDARD 17)
 target_include_directories(dabengine PUBLIC ${CMAKE_SOURCE_DIR}/engine ${OPENDIAL_IQ})
 target_link_libraries(dabengine PUBLIC welle_backend)
+
+# ---- cover art online (optional, off by default): the lookup, the cache, the DAB song + slide rules ----
+# The HTTP part differs: WinHTTP on Windows, libcurl on Linux (the GUI only: the CLI has no lookups).
+add_library(dabcover STATIC engine/cover/coverart.cpp engine/cover/dabsong.cpp)
+set_target_properties(dabcover PROPERTIES CXX_STANDARD 17)
+target_include_directories(dabcover PUBLIC ${CMAKE_SOURCE_DIR}/engine/cover)
+if(WIN32)
+    target_sources(dabcover PRIVATE engine/cover/http_win.cpp)
+    target_compile_definitions(dabcover PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(dabcover PUBLIC winhttp)
+    set(DABCOVER_OK ON)
+elseif(UNIX AND NOT APPLE AND NOT ANDROID)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(CURL IMPORTED_TARGET libcurl)
+    endif()
+    if(CURL_FOUND)
+        target_sources(dabcover PRIVATE engine/cover/http_curl.cpp)
+        target_link_libraries(dabcover PUBLIC PkgConfig::CURL)
+        set(DABCOVER_OK ON)
+    endif()
+endif()
+if(DABCOVER_OK)
+    add_executable(coverart_tests EXCLUDE_FROM_ALL engine/cover/tests/coverart_tests.cpp)
+    set_target_properties(coverart_tests PROPERTIES CXX_STANDARD 17)
+    target_link_libraries(coverart_tests dabcover)
+    if(WIN32)
+        target_link_options(coverart_tests PRIVATE -static -municode)
+    endif()
+endif()
 
 # ---- milestone 1: console decoder for IQ recordings ----
 add_executable(opendial-dab-cli tools/dabcli/main.cpp)
@@ -141,7 +171,7 @@ if(WIN32)
     set_target_properties(OpenDial-DAB PROPERTIES CXX_STANDARD 17)
     target_compile_definitions(OpenDial-DAB PRIVATE _WIN32_WINNT=0x0A00 UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_include_directories(OpenDial-DAB PRIVATE ${WIN}/compat ${WIN}/src)
-    target_link_libraries(OpenDial-DAB dabengine rtlsdr ole32 oleaut32 avrt windowscodecs shlwapi uuid d2d1 dwrite comctl32)
+    target_link_libraries(OpenDial-DAB dabengine dabcover rtlsdr ole32 oleaut32 avrt windowscodecs shlwapi uuid d2d1 dwrite comctl32)
     target_link_options(OpenDial-DAB PRIVATE -static -municode -mwindows)
     set(DATA_OUT ${CMAKE_BINARY_DIR}/data)
     add_custom_command(TARGET OpenDial-DAB POST_BUILD
@@ -151,7 +181,7 @@ if(WIN32)
 endif()
 
 # ---- OpenDial-DAB for Linux: the same window in GTK 3 + Cairo/Pango, USB RTL-SDR, rtl_tcp, PulseAudio ----
-#   needs libgtk-3-dev libpulse-dev libusb-1.0-0-dev (Ubuntu 22.04 or later)
+#   needs libgtk-3-dev libpulse-dev libusb-1.0-0-dev libcurl4-openssl-dev (Ubuntu 22.04 or later)
 option(OPENDIAL_LINUX_GUI "Build the Linux desktop app (GTK 3)" ON)
 if(UNIX AND NOT APPLE AND NOT ANDROID AND OPENDIAL_LINUX_GUI)
     find_package(PkgConfig REQUIRED)
@@ -159,6 +189,9 @@ if(UNIX AND NOT APPLE AND NOT ANDROID AND OPENDIAL_LINUX_GUI)
     pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse-simple)
     pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
     pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+    if(NOT DABCOVER_OK)
+        message(FATAL_ERROR "the Linux app needs libcurl (libcurl4-openssl-dev) for cover art online")
+    endif()
     set(EXT ${CMAKE_SOURCE_DIR}/android/app/src/main/cpp/external)
     set(LNX ${CMAKE_SOURCE_DIR}/linux)
     # the same RTL-SDR Blog driver as the Windows and Android apps (V4 support), on the system's libusb;
@@ -178,7 +211,7 @@ if(UNIX AND NOT APPLE AND NOT ANDROID AND OPENDIAL_LINUX_GUI)
     # windows/compat: the android/log.h stand-in (the engine's log goes to a file), shared with Windows
     target_include_directories(opendial-dab PRIVATE ${CMAKE_SOURCE_DIR}/windows/compat ${LNX}/src)
     target_compile_definitions(opendial-dab PRIVATE OPENDIAL_DATADIR="${CMAKE_INSTALL_PREFIX}/share/opendial-dab")
-    target_link_libraries(opendial-dab dabengine rtlsdr_linux PkgConfig::GTK3 PkgConfig::PULSE PkgConfig::FONTCONFIG)
+    target_link_libraries(opendial-dab dabengine dabcover rtlsdr_linux PkgConfig::GTK3 PkgConfig::PULSE PkgConfig::FONTCONFIG)
     if(OPENDIAL_STATIC_LINUX)
         target_link_options(opendial-dab PRIVATE -static-libstdc++ -static-libgcc)
     endif()

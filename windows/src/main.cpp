@@ -15,10 +15,13 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
 #include "../res/resource.h"
+#include "coverart.hpp"
+#include "dabsong.hpp"
 #include "imaging.hpp"
 #include "radio.hpp"
 #include "rtl-sdr.h"
@@ -27,7 +30,7 @@
 
 extern "C" void hidef_log_open(const char *path);
 
-#define APP_VERSION "0.3"
+#define APP_VERSION "0.5.2"
 
 namespace {
 
@@ -46,7 +49,8 @@ const uint32_t C_STAR = 0xFFC107, C_TILE_EDGE = 0x808080;
 
 enum HitId {
     H_NONE, H_TUNE_DOWN, H_TUNE_UP, H_VFD, H_PAUSE, H_POWER, H_SETTINGS, H_VOLUME, H_SERVICE, H_PRESET,
-    H_STAR, H_SIGNAL, H_DETAILS_HEAD, H_START, H_DETAILS, H_CHIP, H_STRIP, H_NOW_IMAGE
+    H_STAR, H_SIGNAL, H_DETAILS_HEAD, H_START, H_DETAILS, H_CHIP, H_STRIP, H_NOW_IMAGE,
+    H_STRIP_LEFT, H_STRIP_RIGHT
 };
 struct Hit {
     D2D1_RECT_F r;
@@ -93,6 +97,8 @@ struct App {
     bool autoplay = false;                // test hook (--autoplay)
     std::string picKey;
     Pic nowPic;
+    std::string nowPicBytes;              // what nowPic shows (for "Block this picture")
+    dabsong::BlockList blocked;           // pictures the listener blocked
     std::map<std::string, Pic> presetPics;
     bool compact = false;
     bool programsOpen = false;
@@ -306,15 +312,66 @@ const DabService *currentService() {
 }
 std::string serviceName(const DabService &s) { return s.label.empty() ? fmt("%04X", s.sid) : s.label; }
 
+// The slide, unless the song is on and the slide isn't the song's own (then the cover from online,
+// when that is on and found): see engine/cover/dabsong.hpp.
 void updatePicture() {
     unsigned sid = running() ? app.radio->playingSid() : 0;
-    std::string key = fmt("%u/%d/%d/%s", sid, app.snap.slideGen, slides::version(), shownChannel().c_str());
+    const Snapshot &s = app.snap;
+    std::string slide = s.slide;
+    bool songArt = s.slideIsSongArt;
+    if (slide.empty() && sid) { slide = slides::load(shownChannel(), sid); songArt = false; }   // the last one we kept
+    std::string cover;
+    if (sid && dabsong::wantCover(app.cfg.coverArt, s.hasSong, songArt, app.blocked, slide))
+        cover = coverart::picture(s.songArtist, s.songTitle);
+    std::string key = fmt("%u/%d/%d/%s/%d/%d/%d/%d/%d", sid, s.slideGen, slides::version(), shownChannel().c_str(),
+                          s.songSerial, coverart::version(), app.blocked.count(), app.cfg.coverArt ? 1 : 0, (int)cover.size());
     if (key == app.picKey) return;
     app.picKey = key;
-    std::string bytes = app.snap.slide;
-    if (bytes.empty() && sid) bytes = slides::load(shownChannel(), sid);   // the last one we kept
-    if (!sid) bytes.clear();
+    std::string bytes;
+    if (sid) {
+        switch (dabsong::choose(app.cfg.coverArt, s.hasSong, songArt, app.blocked, slide, cover)) {
+        case dabsong::Shown::Cover: bytes = cover; break;
+        case dabsong::Shown::Slide: bytes = slide; break;
+        case dabsong::Shown::None: break;
+        }
+    }
+    if (bytes != app.nowPicBytes && app.radio) {
+        const char *what = bytes.empty() ? "none" : bytes == cover ? "cover art from online" : "the station's slide";
+        app.radio->addLog(fmt("Picture: %s%s", what, s.hasSong ? fmt(" (%s / %s)", s.songArtist.c_str(), s.songTitle.c_str()).c_str() : ""));
+    }
+    app.nowPicBytes = bytes;
     makePic(app.nowPic, bytes, key);
+}
+
+// ------------------------------------------------------------------ cover art online
+
+void showToast(const std::string &t, long long ms = 6000);
+
+std::mutex g_coverLogM;
+std::vector<std::string> g_coverLog;      // from the cover-art thread, to the Details log on the next tick
+void coverLog(const char *line) {
+    std::lock_guard<std::mutex> l(g_coverLogM);
+    if (g_coverLog.size() < 50) g_coverLog.push_back(std::string("Cover art: ") + line);
+}
+void setupCoverArt() {
+    coverart::setCacheDir(narrow(localDir() + L"\\cover_art"));
+    coverart::setLogger(coverLog);
+    coverart::setAppVersion(APP_VERSION);
+    coverart::configure(app.cfg.coverArt, app.cfg.coverArtMb, app.cfg.coverArtDays);
+    app.blocked.load(narrow(roamingDir() + L"\\blocked_pictures.txt"));
+}
+void pictureMenu(POINT screen) {
+    if (app.nowPicBytes.empty()) return;
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, 1, L"Block this picture");
+    int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, app.hwnd, nullptr);
+    DestroyMenu(m);
+    if (cmd == 1) {
+        app.blocked.block(app.nowPicBytes);
+        app.picKey.clear();
+        updatePicture();
+        showToast("Blocked. \u2699 \u2192 Cover art \u2192 Clear blocked pictures brings it back.");
+    }
 }
 
 bool isFavorite() {
@@ -406,8 +463,9 @@ float drawServiceChip(float left, float y) {
 }
 
 // The open strip: from the chip to the window's right edge, over everything: a button per
-// service, its name over "DAB+ 64k". Scrolls with the wheel when they don't fit.
-float g_stripScroll = 0;
+// service, its name over "DAB+ 64k". Scrolls with the wheel when they don't fit; then a faded
+// edge with a ❮ / ❯ button shows there are more, and clicking it scrolls by most of a page.
+float g_stripScroll = 0, g_stripPage = 0;
 void drawServiceStrip(float W) {
     auto list = audioServices();
     if (!app.programsOpen || !running() || list.empty()) {
@@ -442,6 +500,30 @@ void drawServiceStrip(float W) {
         x += w + gap;
     }
     app.rt->PopAxisAlignedClip();
+
+    g_stripPage = std::max(w + gap, avail - w);
+    float maxScroll = std::max(0.0f, total - avail);
+    auto edge = [&](bool left) {
+        // fade the cut-off buttons into the strip's background, then a round arrow button
+        const int steps = 12;
+        const float fw = 56;
+        for (int i = 0; i < steps; i++) {
+            float a = (float)(i + 1) / steps;   // more opaque toward the edge
+            float x0 = left ? clip.left + fw - (i + 1) * fw / steps : clip.right - fw + i * fw / steps;
+            float x1 = x0 + fw / steps + 0.5f;
+            fill(D2D1::RectF(x0, box.top + 1, x1, box.bottom - 1), 0x2A2D2E, a * 0.92f);
+        }
+        fill(D2D1::RectF(left ? box.left + 1 : clip.right - 2, box.top + 1, left ? clip.left + 2 : box.right - 1, box.bottom - 1),
+             0x2A2D2E, 1);
+        float cy = (box.top + box.bottom) / 2, cx = left ? clip.left + 14 : clip.right - 14;
+        D2D1_RECT_F b = D2D1::RectF(cx - 18, cy - 18, cx + 18, cy + 18);
+        fill(b, C_BUTTON, 1, 18);
+        text(left ? "\xE2\x9D\xAE" : "\xE2\x9D\xAF", D2D1::RectF(b.left, b.top, b.right, b.bottom - 2),
+             format(18, DWRITE_FONT_WEIGHT_BOLD), C_BUTTON_TEXT, 1, CENTER, false, true);   // ❮ ❯
+        addHit(b, left ? H_STRIP_LEFT : H_STRIP_RIGHT);
+    };
+    if (g_stripScroll > 0.5f) edge(true);
+    if (g_stripScroll < maxScroll - 0.5f) edge(false);
 }
 
 // The favorites as tiles across the left column, wrapping; returns the height used.
@@ -749,7 +831,7 @@ void paint() {
 
 // ------------------------------------------------------------------ actions
 
-void showToast(const std::string &t, long long ms = 6000) {
+void showToast(const std::string &t, long long ms) {
     app.toast = t;
     app.toastUntilMs = nowMs() + ms;
 }
@@ -931,6 +1013,24 @@ void settingsMenu(const D2D1_RECT_F &r) {
         AppendMenuW(d, MF_STRING | (i == app.cfg.device ? MF_CHECKED : 0), 400 + i, widen(fmt("%d: %s", i, rtlsdr_get_device_name(i))).c_str());
     if (n == 0) AppendMenuW(d, MF_STRING | MF_GRAYED, 0, L"No RTL-SDR found");
     AppendMenuW(m, MF_POPUP, (UINT_PTR)d, L"Receiver");
+    // cover art online
+    static const int MBS[] = {20, 50, 100, 250, 500}, DAYS[] = {7, 30, 90, 365};
+    HMENU c = CreatePopupMenu();
+    AppendMenuW(c, MF_STRING | (app.cfg.coverArt ? MF_CHECKED : 0), 600, L"Look up missing cover art online");
+    AppendMenuW(c, MF_SEPARATOR, 0, nullptr);
+    HMENU cm = CreatePopupMenu();
+    for (int i = 0; i < 5; i++) AppendMenuW(cm, MF_STRING | (app.cfg.coverArtMb == MBS[i] ? MF_CHECKED : 0), 610 + i, widen(fmt("%d MB", MBS[i])).c_str());
+    AppendMenuW(c, MF_POPUP, (UINT_PTR)cm, L"Cache size limit");
+    HMENU cd = CreatePopupMenu();
+    for (int i = 0; i < 4; i++) AppendMenuW(cd, MF_STRING | (app.cfg.coverArtDays == DAYS[i] ? MF_CHECKED : 0), 620 + i, widen(DAYS[i] == 365 ? std::string("1 year") : fmt("%d days", DAYS[i])).c_str());
+    AppendMenuW(c, MF_POPUP, (UINT_PTR)cd, L"Keep covers for");
+    auto use = coverart::usage();
+    AppendMenuW(c, MF_STRING, 630, widen(fmt("Clear cover art cache now (%d, %.1f MB)", use.second, use.first / 1048576.0)).c_str());
+    AppendMenuW(c, MF_STRING | (app.blocked.count() ? 0 : MF_GRAYED), 631, widen(fmt("Clear blocked pictures (%d)", app.blocked.count())).c_str());
+    AppendMenuW(c, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(c, MF_STRING | MF_GRAYED, 0, L"Online: only artist and title go to iTunes / MusicBrainz");
+    AppendMenuW(c, MF_STRING | MF_GRAYED, 0, L"Right-click a picture to block it");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)c, L"Cover art");
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, 5, L"About OpenDial-DAB");
     POINT p = menuPoint(D2D1::RectF(r.left - 160, r.top, r.right, r.bottom));
@@ -952,6 +1052,16 @@ void settingsMenu(const D2D1_RECT_F &r) {
     } else if (cmd >= 400 && cmd < 500) {
         app.cfg.device = cmd - 400;
         startUsb();
+    } else if (cmd >= 600 && cmd < 640) {
+        if (cmd == 600) app.cfg.coverArt = !app.cfg.coverArt;
+        else if (cmd >= 610 && cmd < 615) app.cfg.coverArtMb = MBS[cmd - 610];
+        else if (cmd >= 620 && cmd < 624) app.cfg.coverArtDays = DAYS[cmd - 620];
+        else if (cmd == 630) { coverart::clear(); showToast("Cover art cache cleared."); }
+        else if (cmd == 631) { app.blocked.clear(); showToast("Blocked pictures cleared."); }
+        coverart::configure(app.cfg.coverArt, app.cfg.coverArtMb, app.cfg.coverArtDays);
+        if (cmd >= 610 && cmd < 624) coverart::trimSoon();
+        app.picKey.clear();
+        updatePicture();
     }
     if (cmd) app.cfg.save();
 }
@@ -1009,6 +1119,11 @@ void click(const Hit &h, float x) {
         g_stripScroll = 0;
         break;
     case H_STRIP: app.programsCloseMs = nowMs() + 6000; break;
+    case H_STRIP_LEFT:
+    case H_STRIP_RIGHT:
+        g_stripScroll += h.id == H_STRIP_LEFT ? -g_stripPage : g_stripPage;   // clamped when drawn
+        app.programsCloseMs = nowMs() + 6000;
+        break;
     case H_SERVICE: play((unsigned)h.arg); break;
     case H_PRESET: tunePreset(app.cfg.presets[h.arg]); break;
     case H_STAR: toggleFavorite(); break;
@@ -1026,6 +1141,14 @@ void click(const Hit &h, float x) {
 void onTick() {
     if (!app.radio) return;
     app.radio->tick();
+    {
+        std::vector<std::string> lines;
+        {
+            std::lock_guard<std::mutex> l(g_coverLogM);
+            lines.swap(g_coverLog);
+        }
+        for (auto &line : lines) app.radio->addLog(line);
+    }
     app.snap = app.radio->snapshot();
     app.log = app.radio->log();
     bool ended = false;
@@ -1153,7 +1276,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: {
         float x = dips(GET_X_LPARAM(lp)), y = dips(GET_Y_LPARAM(lp));
         const Hit *h = hitAt(x, y);
-        if (app.programsOpen && !(h && (h->id == H_SERVICE || h->id == H_STRIP || h->id == H_CHIP))) {
+        if (app.programsOpen && !(h && (h->id == H_SERVICE || h->id == H_STRIP || h->id == H_CHIP ||
+                                        h->id == H_STRIP_LEFT || h->id == H_STRIP_RIGHT))) {
             app.programsOpen = false;
             app.pressed = Hit{{0, 0, 0, 0}, H_NONE, 0};
             InvalidateRect(hwnd, nullptr, FALSE);
@@ -1202,6 +1326,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         POINT sp{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ClientToScreen(hwnd, &sp);
         if (h && h->id == H_PRESET) presetMenu(h->arg, sp);
+        else if (h && h->id == H_NOW_IMAGE) pictureMenu(sp);
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
     }
@@ -1212,7 +1337,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         int delta = GET_WHEEL_DELTA_WPARAM(wp);
         const Hit *h = hitAt(x, y);
         if (h && (h->id == H_VFD || h->id == H_TUNE_DOWN || h->id == H_TUNE_UP)) step(delta > 0);
-        else if (h && (h->id == H_STRIP || h->id == H_SERVICE)) {
+        else if (h && (h->id == H_STRIP || h->id == H_SERVICE || h->id == H_STRIP_LEFT || h->id == H_STRIP_RIGHT)) {
             g_stripScroll -= delta / 2.0f;
             app.programsCloseMs = nowMs() + 6000;
         } else if (h && h->id == H_VOLUME) {
@@ -1252,6 +1377,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         KillTimer(hwnd, 1);
+        coverart::shutdown();
         if (app.radio) app.radio->stop();
         app.radio.reset();
         discardDevice();
@@ -1279,7 +1405,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     InitCommonControlsEx(&icc);
 
     // Command line: a recording to play ("OpenDial-DAB.exe 12B.iq", or --iqfile <path>), and the
-    // test hook --autoplay (plays the first DAB+ service once the labels are in).
+    // test hooks --autoplay (plays the first DAB+ service once the labels are in) and
+    // --logfile <path> (the Details log, also to a file).
     std::wstring iqfile;
     int argc = 0;
     if (LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
@@ -1287,6 +1414,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             std::wstring a = argv[i];
             if (a == L"--autoplay") app.autoplay = true;
             else if (a == L"--iqfile" && i + 1 < argc) iqfile = argv[++i];
+            else if (a == L"--logfile" && i + 1 < argc) Radio::setLogFile(argv[++i]);
             else if (!a.empty() && a[0] != L'-') iqfile = a;
         }
         LocalFree(argv);
@@ -1296,6 +1424,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown **)&app.dw);
     loadVfdFont();
     app.cfg.load();
+    setupCoverArt();
     app.channels = dab::bandIII();
 
     WNDCLASSEXW wc{sizeof wc};

@@ -47,6 +47,8 @@ object DabNative {
     external fun setGain(tenths: Int, agc: Boolean)
     external fun close()
     external fun channels(): Array<String>
+    /** Cover art online: {has song "1"/"0", artist, title, serial, newest slide is the song's own "1"/"0"}. */
+    external fun songState(): Array<String>
 
     // ---- audio ----
     private val audioLock = Any()

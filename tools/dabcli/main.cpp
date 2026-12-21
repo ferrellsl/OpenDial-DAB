@@ -142,6 +142,11 @@ struct Cli : dab::Listener {
 #endif
         audioSamples += n / 2;
     }
+    void onDlPlus(const std::string &artist, const std::string &title, bool running) override {
+        std::printf("DL Plus: artist \"%s\", title \"%s\"%s\n", artist.c_str(), title.c_str(),
+                    running ? "" : " (item not running)");
+        std::fflush(stdout);
+    }
     void onDls(const std::string &t) override {
         std::lock_guard<std::mutex> g(m);
         if (t != lastDls) { std::printf("DLS: %s\n", t.c_str()); std::fflush(stdout); lastDls = t; }

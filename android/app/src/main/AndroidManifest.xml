@@ -5,6 +5,9 @@
         android:name="android.hardware.usb.host"
         android:required="false" />
 
+    <!-- only for the optional cover art lookup (off by default): iTunes and MusicBrainz, artist + title -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

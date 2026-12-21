@@ -51,6 +51,9 @@ public:
     // Interleaved stereo 16-bit PCM; rate 48000 / 32000 / 24000 / 16000 depending on the service.
     virtual void onAudio(const int16_t * /*pcm*/, size_t /*samples*/, int /*rate*/, const std::string & /*mode*/) {}
     virtual void onDls(const std::string & /*text*/) {}
+    // DL Plus (when the station sends it): which part of the DLS is the song's artist and title.
+    // Both empty, or running false: no song item now (talk, news...).
+    virtual void onDlPlus(const std::string & /*artist*/, const std::string & /*title*/, bool /*running*/) {}
     virtual void onSlide(const Slide &) {}
     virtual void onErrors(int /*frameErrors*/, int /*aacErrors*/, bool /*rsUncorrected*/, int /*rsCorrected*/) {}
     virtual void onMessage(bool /*error*/, const std::string &) {}
@@ -65,6 +68,7 @@ class Engine : public RadioControllerInterface, public ProgrammeHandlerInterface
 public:
     explicit Engine(Listener &listener);
     ~Engine() override;
+    void forwardDlPlus(const std::string &artist, const std::string &title, bool running);   // internal
 
     // Takes the source. lossless: a recording (wait for the decoder rather than drop samples).
     bool open(std::unique_ptr<iq::Source> src, bool lossless);
