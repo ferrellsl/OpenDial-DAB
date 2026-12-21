@@ -57,12 +57,12 @@ has only been tested with recordings. Please report how it does on the air.
 ![OpenDial-DAB for Linux playing a DAB+ service](docs/screenshots/linux.png)
 
 The same window as on Windows (GTK 3), for 64-bit x86 Linux with glibc 2.35 or later: Ubuntu
-22.04+, Debian 12+, Linux Mint 21+, Fedora 36+. From the Releases page:
+22.04+, Debian 12+, Linux Mint 21+, Fedora 36+. From the Releases page (Linux is at 0.5.2, the Windows and Android apps at 0.5.1):
 
-- **`opendial-dab_0.5.1_amd64.deb`** (Ubuntu, Debian, Mint): `sudo apt install ./opendial-dab_0.5.1_amd64.deb`.
+- **`opendial-dab_0.5.2_amd64.deb`** (Ubuntu, Debian, Mint): `sudo apt install ./opendial-dab_0.5.2_amd64.deb`.
   It adds OpenDial-DAB to the menu (Sound & Video), `opendial-dab-cli` to the PATH and a udev
   rule so you can open the RTL-SDR without root. Replug the dongle after installing.
-- **`OpenDial-DAB-0.5.1-linux-x86_64.tar.gz`** (any distribution): unpack it and run
+- **`OpenDial-DAB-0.5.2-linux-x86_64.tar.gz`** (any distribution): unpack it and run
   `./install.sh` (for you, no root: `~/.local/opt/opendial-dab` and a menu entry), then once
   `sudo ./install.sh --udev` for the USB dongle. `sudo ./install.sh --system` installs for
   everyone, `--uninstall` removes it. Or just run `./opendial-dab` from the folder.
@@ -121,7 +121,7 @@ Cover art…**).
 
 ## Command-line decoder: try it with your own DAB station
 
-Downloads: `OpenDial-DAB-CLI-0.5.1-linux-x86_64.tar.gz` and `OpenDial-DAB-CLI-0.5.1-linux-arm64.tar.gz`
+Downloads: `OpenDial-DAB-CLI-0.5.2-linux-x86_64.tar.gz` and `OpenDial-DAB-CLI-0.5.2-linux-arm64.tar.gz`
 (Raspberry Pi 3/4/5 with a 64-bit OS, Raspberry Pi OS 12 "bookworm" or later) need nothing but
 glibc 2.35+; the Linux app's packages include it too. On Windows, `opendial-dab-cli.exe` comes in
 the Windows app's zip.
