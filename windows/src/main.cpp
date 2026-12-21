@@ -30,7 +30,7 @@
 
 extern "C" void hidef_log_open(const char *path);
 
-#define APP_VERSION "0.5"
+#define APP_VERSION "0.5.1"
 
 namespace {
 

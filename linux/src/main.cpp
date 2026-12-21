@@ -26,7 +26,7 @@
 extern "C" void hidef_log_open(const char *path);
 
 #ifndef APP_VERSION
-#define APP_VERSION "0.5"
+#define APP_VERSION "0.5.1"
 #endif
 #define APP_ID "io.github.ferrellsl.OpenDialDAB"
 

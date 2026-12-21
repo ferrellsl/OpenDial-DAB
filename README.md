@@ -6,7 +6,7 @@ fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 
 ![OpenDial-DAB for Windows playing a DAB+ service](docs/screenshots/windows.png)
 
-> **Early days (0.5).** Four things to try (and, new in 0.5, optional cover art online, off by
+> **Early days (0.5.1).** Four things to try (and, new in 0.5, optional cover art online, off by
 > default: see below):
 > - a **Windows app** (64- and 32-bit) with OpenDial's look, for an RTL-SDR on USB or an IQ
 >   recording;
@@ -30,8 +30,8 @@ fed by OpenDial's sample sources (USB RTL-SDR, rtl_tcp, SpyServer).
 
 ## Windows app
 
-From the Releases page download `OpenDial-DAB-Windows-0.5.zip` (64-bit) or
-`OpenDial-DAB-Windows-0.5-x86.zip` (32-bit), unzip it anywhere and run `OpenDial-DAB.exe`
+From the Releases page download `OpenDial-DAB-Windows-0.5.1.zip` (64-bit) or
+`OpenDial-DAB-Windows-0.5.1-x86.zip` (32-bit), unzip it anywhere and run `OpenDial-DAB.exe`
 (Windows 10 or 11; keep the `data` folder next to it). The window works like the Android app:
 
 - **❮ ❯** (or the arrow keys, or the mouse wheel on the display) step through the channels the
@@ -59,10 +59,10 @@ has only been tested with recordings. Please report how it does on the air.
 The same window as on Windows (GTK 3), for 64-bit x86 Linux with glibc 2.35 or later: Ubuntu
 22.04+, Debian 12+, Linux Mint 21+, Fedora 36+. From the Releases page:
 
-- **`opendial-dab_0.5_amd64.deb`** (Ubuntu, Debian, Mint): `sudo apt install ./opendial-dab_0.5_amd64.deb`.
+- **`opendial-dab_0.5.1_amd64.deb`** (Ubuntu, Debian, Mint): `sudo apt install ./opendial-dab_0.5.1_amd64.deb`.
   It adds OpenDial-DAB to the menu (Sound & Video), `opendial-dab-cli` to the PATH and a udev
   rule so you can open the RTL-SDR without root. Replug the dongle after installing.
-- **`OpenDial-DAB-0.5-linux-x86_64.tar.gz`** (any distribution): unpack it and run
+- **`OpenDial-DAB-0.5.1-linux-x86_64.tar.gz`** (any distribution): unpack it and run
   `./install.sh` (for you, no root: `~/.local/opt/opendial-dab` and a menu entry), then once
   `sudo ./install.sh --udev` for the USB dongle. `sudo ./install.sh --system` installs for
   everyone, `--uninstall` removes it. Or just run `./opendial-dab` from the folder.
@@ -79,8 +79,8 @@ does on the air.
 
 ## Android app
 
-From the Releases page install `OpenDial-DAB-0.5.apk` (64-bit ARM phones and tablets) or
-`OpenDial-DAB-0.5-32bit.apk` (32-bit ARM, e.g. many car head units). Android 8 or newer. Then:
+From the Releases page install `OpenDial-DAB-0.5.1.apk` (64-bit ARM phones and tablets) or
+`OpenDial-DAB-0.5.1-32bit.apk` (32-bit ARM, e.g. many car head units). Android 8 or newer. Then:
 
 1. Plug the RTL-SDR in with a USB OTG adapter and allow access. The first time, the app scans
    all of Band III (5A-13F, about a minute).
@@ -94,7 +94,7 @@ From the Releases page install `OpenDial-DAB-0.5.apk` (64-bit ARM phones and tab
 makes; `12B` in the file name tells the app the channel) and Gain (starts at about 30 dB; or
 Auto).
 
-Known limits of 0.5: audio stops when you leave the app (no background playback yet), no
+Known limits of 0.5.1: audio stops when you leave the app (no background playback yet), no
 rtl_tcp yet. The USB dongle code is OpenDial's (proven with HD Radio), but this app has only
 been tested with recordings, since there is no DAB in the US. Please report how it does.
 
@@ -121,7 +121,7 @@ Cover art…**).
 
 ## Command-line decoder: try it with your own DAB station
 
-Downloads: `OpenDial-DAB-CLI-0.5-linux-x86_64.tar.gz` and `OpenDial-DAB-CLI-0.5-linux-arm64.tar.gz`
+Downloads: `OpenDial-DAB-CLI-0.5.1-linux-x86_64.tar.gz` and `OpenDial-DAB-CLI-0.5.1-linux-arm64.tar.gz`
 (Raspberry Pi 3/4/5 with a 64-bit OS, Raspberry Pi OS 12 "bookworm" or later) need nothing but
 glibc 2.35+; the Linux app's packages include it too. On Windows, `opendial-dab-cli.exe` comes in
 the Windows app's zip.
