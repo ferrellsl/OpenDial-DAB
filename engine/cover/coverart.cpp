@@ -754,7 +754,7 @@ std::atomic<bool> g_on{false};
 std::atomic<int> g_mb{50};
 std::atomic<int> g_days{30};
 std::atomic<int> g_version{0};
-std::string g_appVersion = "0.5.1";
+std::string g_appVersion = "0.5.2";
 
 std::mutex &g_m = *new std::mutex;    // guards everything below (never destroyed: the thread may still wait at exit)
 std::condition_variable &g_cv = *new std::condition_variable;

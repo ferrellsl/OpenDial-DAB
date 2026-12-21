@@ -31,8 +31,8 @@ android {
         applicationId = "io.github.ferrellsl.opendialdab"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.5.1"
+        versionCode = 7
+        versionName = "0.5.2"
 
         // 64-bit and 32-bit ARM phones; -Pabi=x86_64 builds for the emulator.
         ndk {
