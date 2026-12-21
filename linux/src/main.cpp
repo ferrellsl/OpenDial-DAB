@@ -26,7 +26,7 @@
 extern "C" void hidef_log_open(const char *path);
 
 #ifndef APP_VERSION
-#define APP_VERSION "0.5.1"
+#define APP_VERSION "0.5.2"
 #endif
 #define APP_ID "io.github.ferrellsl.OpenDialDAB"
 
@@ -52,7 +52,8 @@ R rect(float l, float t, float r, float b) { return R{l, t, r, b}; }
 
 enum HitId {
     H_NONE, H_TUNE_DOWN, H_TUNE_UP, H_VFD, H_PAUSE, H_POWER, H_SETTINGS, H_VOLUME, H_SERVICE, H_PRESET,
-    H_STAR, H_SIGNAL, H_DETAILS_HEAD, H_START, H_DETAILS, H_CHIP, H_STRIP, H_NOW_IMAGE
+    H_STAR, H_SIGNAL, H_DETAILS_HEAD, H_START, H_DETAILS, H_CHIP, H_STRIP, H_NOW_IMAGE,
+    H_STRIP_LEFT, H_STRIP_RIGHT
 };
 struct Hit {
     R r;
@@ -532,8 +533,9 @@ float drawServiceChip(float left, float y) {
 }
 
 // The open strip: from the chip to the window's right edge, over everything: a button per
-// service, its name over "DAB+ 64k". Scrolls with the wheel when they don't fit.
-float g_stripScroll = 0;
+// service, its name over "DAB+ 64k". Scrolls with the wheel when they don't fit; then a faded
+// edge with a ❮ / ❯ button shows there are more, and clicking it scrolls by most of a page.
+float g_stripScroll = 0, g_stripPage = 0;
 void drawServiceStrip(float W) {
     auto list = audioServices();
     if (!app.programsOpen || !running() || list.empty()) {
@@ -568,6 +570,30 @@ void drawServiceStrip(float W) {
         x += w + gap;
     }
     unclip();
+
+    g_stripPage = std::max(w + gap, avail - w);
+    float maxScroll = std::max(0.0f, total - avail);
+    auto edge = [&](bool left) {
+        // fade the cut-off buttons into the strip's background, then a round arrow button
+        const int steps = 12;
+        const float fw = 56;
+        for (int i = 0; i < steps; i++) {
+            float a = (float)(i + 1) / steps;   // more opaque toward the edge
+            float x0 = left ? clip.left + fw - (i + 1) * fw / steps : clip.right - fw + i * fw / steps;
+            float x1 = x0 + fw / steps + 0.5f;
+            fill(rect(x0, box.top + 1, x1, box.bottom - 1), 0x2A2D2E, a * 0.92f);
+        }
+        fill(rect(left ? box.left + 1 : clip.right - 2, box.top + 1, left ? clip.left + 2 : box.right - 1, box.bottom - 1),
+             0x2A2D2E, 1);
+        float cy = (box.top + box.bottom) / 2, cx = left ? clip.left + 14 : clip.right - 14;
+        R b = rect(cx - 18, cy - 18, cx + 18, cy + 18);
+        fill(b, C_BUTTON, 1, 18);
+        text(left ? "\xE2\x9D\xAE" : "\xE2\x9D\xAF", rect(b.left, b.top, b.right, b.bottom - 2),
+             format(18, W_BOLD), C_BUTTON_TEXT, 1, CENTER, false, true);   // ❮ ❯
+        addHit(b, left ? H_STRIP_LEFT : H_STRIP_RIGHT);
+    };
+    if (g_stripScroll > 0.5f) edge(true);
+    if (g_stripScroll < maxScroll - 0.5f) edge(false);
 }
 
 // The favorites as tiles across the left column, wrapping; returns the height used.
@@ -1346,6 +1372,11 @@ void click(const Hit &h, float x) {
         g_stripScroll = 0;
         break;
     case H_STRIP: app.programsCloseMs = nowMs() + 6000; break;
+    case H_STRIP_LEFT:
+    case H_STRIP_RIGHT:
+        g_stripScroll += h.id == H_STRIP_LEFT ? -g_stripPage : g_stripPage;   // clamped when drawn
+        app.programsCloseMs = nowMs() + 6000;
+        break;
     case H_SERVICE: play((unsigned)h.arg); break;
     case H_PRESET: if (h.arg < (int)app.cfg.presets.size()) tunePreset(app.cfg.presets[h.arg]); break;
     case H_STAR: toggleFavorite(); break;
@@ -1483,7 +1514,8 @@ gboolean onPress(GtkWidget *, GdkEventButton *e, gpointer) {
         return TRUE;
     }
     if (e->button != 1) return TRUE;
-    if (app.programsOpen && !(h && (h->id == H_SERVICE || h->id == H_STRIP || h->id == H_CHIP))) {
+    if (app.programsOpen && !(h && (h->id == H_SERVICE || h->id == H_STRIP || h->id == H_CHIP ||
+                                    h->id == H_STRIP_LEFT || h->id == H_STRIP_RIGHT))) {
         app.programsOpen = false;
         app.pressed = Hit{{0, 0, 0, 0}, H_NONE, 0};
         redraw();
@@ -1540,7 +1572,7 @@ gboolean onScroll(GtkWidget *, GdkEventScroll *e, gpointer) {
         static double acc = 0;              // touchpads: one step per notch's worth of scrolling
         acc += -dy;
         if (std::fabs(acc) >= 1) { step(acc > 0); acc = 0; }
-    } else if (h && (h->id == H_STRIP || h->id == H_SERVICE)) {
+    } else if (h && (h->id == H_STRIP || h->id == H_SERVICE || h->id == H_STRIP_LEFT || h->id == H_STRIP_RIGHT)) {
         g_stripScroll -= delta / 2.0f;
         app.programsCloseMs = nowMs() + 6000;
     } else if (h && h->id == H_VOLUME) {
