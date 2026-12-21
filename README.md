@@ -97,6 +97,28 @@ Known limits of 0.2: audio stops when you leave the app (no background playback 
 rtl_tcp yet. The USB dongle code is OpenDial's (proven with HD Radio), but this app has only
 been tested with recordings, since there is no DAB in the US. Please report how it does.
 
+## Cover art online (optional, off by default)
+
+New in the 0.5 pre-release (on the [Releases](https://github.com/ferrellsl/OpenDial-DAB/releases) page).
+For **stations that don't send song art in their slideshow** (no slides, or only their logo or
+ads), the Windows, Linux and Android apps can look up the song's cover online. It is **off by
+default**: turn it on in **⚙ → Cover art → Look up missing cover art online** (Android: **⚙ →
+Cover art…**).
+
+- **Which song:** the DL Plus artist/title tags when the station sends them; otherwise the DLS
+  text, when it reads like "Artist - Title" or "Title by Artist" (lines with a web address, a
+  phone number or an e-mail address are skipped).
+- **The station's own art wins:** a slide counts as the song's picture when it first arrived
+  during the current song and was never seen with another song or between songs. The station's
+  repeating logo and ads don't count, so for those the cover is looked up.
+- **Privacy:** only the artist and title go to the iTunes Search API, then MusicBrainz and the
+  Cover Art Archive. Nothing about you, your location or the station is sent, and nothing is
+  sent while the setting is off.
+- **Cache:** covers are kept on the device (default limit 50 MB, the least recently shown go
+  first; each is kept 30 days, then looked up again). The same menu has *Clear cover art cache
+  now*. A wrong cover or an ad slide: right-click it (Android: long-press) → **Block this
+  picture**; *Clear blocked pictures* brings them back.
+
 ## Command-line decoder: try it with your own DAB station
 
 Downloads: `OpenDial-DAB-CLI-0.4-linux-x86_64.tar.gz` and `OpenDial-DAB-CLI-0.4-linux-arm64.tar.gz`
